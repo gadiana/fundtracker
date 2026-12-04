@@ -139,6 +139,20 @@ function Test-Health([string]$base) {
   try { return (Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 10).ok -eq $true } catch { return $false }
 }
 
+# The public link, looked up through Cloudflare's own name server (1.1.1.1). Asking this network's
+# name server about a brand-new address too early makes it remember the address as missing, so
+# the link would not open here (or on phones on this Wi-Fi) for a while.
+function Test-PublicLink([string]$address) {
+  $name = ([uri]$address).Host
+  $ip = $null
+  try {
+    $ip = (Resolve-DnsName -Name $name -Type A -Server 1.1.1.1 -DnsOnly -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress
+  } catch { return $false }
+  if (-not $ip) { return $false }
+  $answer = & curl.exe -s -m 10 --resolve "${name}:443:$ip" "$address/api/health"
+  return [bool]($answer -match '"ok":\s*true')
+}
+
 # the link in a frame, so it stands out among the messages
 function Show-Link([string]$address) {
   $text = "  Open the Fund Tracker:  $address  "
@@ -159,7 +173,7 @@ if ($Link) {
   try { Set-Clipboard -Value $address; Write-Host '  Copied to the clipboard.' } catch { }
   $appUp = Test-Health "http://localhost:$Port"
   $tunnelUp = [bool](Get-TunnelProcess)
-  if ($appUp -and $tunnelUp -and (Test-Health $address)) {
+  if ($appUp -and $tunnelUp -and (Test-PublicLink $address)) {
     Write-Host '  It works: the app and the tunnel are running.' -ForegroundColor Green
   } else {
     if (-not $appUp) { Write-Host '  The app is not running.' -ForegroundColor Yellow }
@@ -393,14 +407,16 @@ if (-not $ready) { throw 'The app did not start. See the messages above.' }
 # a new quick-tunnel address can take a little while to reach the internet's name servers
 $online = $false
 for ($i = 0; $i -lt 12 -and -not $online; $i++) {
-  $online = Test-Health $url
+  $online = Test-PublicLink $url
   if (-not $online) { Start-Sleep -Seconds 5 }
 }
 
 $copied = $false
 try { Set-Clipboard -Value $url; $copied = $true } catch { }
 Show-Link $url
-if (-not $online) {
+if ($online) {
+  Write-Host '  The link works. If it does not open on this PC or this Wi-Fi at first, wait a few minutes (or try mobile data).'
+} else {
   Write-Host "  The app runs, but the link does not answer yet. Try it in a minute; if it still fails, see $TunnelLog" -ForegroundColor Yellow
 }
 if ($copied) { Write-Host '  The link is copied: paste it in a browser or a message.' }
