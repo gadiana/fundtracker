@@ -244,6 +244,9 @@ describe('the notification center', () => {
     expectStatus(await adviser.post(`/notifications/${one}/read`), 200);
     expect(expectStatus(await adviser.get('/notifications?filter=unread&limit=100'), 200).body.items).toHaveLength(34);
     expectStatus(await adviser.post(`/notifications/${one}/unread`), 200);
-    expect(expectStatus(await adviser.get('/notifications/unread-count'), 200).body.count).toBe(35);
+    const unread = expectStatus(await adviser.get('/notifications/unread-count'), 200).body;
+    expect(unread.count).toBe(35);
+    // the newest notice comes along, so the bell can show one that just arrived
+    expect(unread.latest).toMatchObject({ id: first.items[0].id, title: first.items[0].title, readAt: null });
   });
 });

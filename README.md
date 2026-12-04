@@ -32,6 +32,7 @@ Requires **Node.js 22+** and **PostgreSQL 16**.
    npm run db:migrate
    npm run db:seed
    ```
+   After the adviser has signed up (step 6), `npm run db:sample` adds sample payments and fund requests.
 4. Put your organization's name in `apps/api/src/branding.ts`, and its logo (optional) in `apps/api/branding/`.
 5. Start the app:
    ```bash
@@ -81,6 +82,6 @@ The web app is served as static files and the API runs as a Vercel Function (`ap
 3. Under **Settings → Environment Variables**, add `JWT_SECRET` (a random value of at least 32 characters), `CRON_SECRET` (any random value) and, for email, the `SMTP_` settings and `MAIL_FROM`.
 4. Deploy. Each deployment applies the database migrations first. Open the site and sign up: the first account becomes the adviser.
 
-To add the sample data (as `npm run db:seed` does locally), set `SEED_SAMPLE_DATA` to `true` and redeploy; remove it afterwards. It is safe to run more than once.
+To add the sample data (as `npm run db:seed` and `npm run db:sample` do locally), set `SEED_SAMPLE_DATA` to `true` and redeploy; remove it afterwards. It is safe to run more than once. The sample payments and fund requests are only added once the adviser has signed up, and only to an academic year with no payments yet.
 
 On Vercel, `WEB_URL` defaults to the project's production address and `TRUST_PROXY` is on. Uploads go from the browser straight to the Blob store (Vercel limits requests to 4.5 MB) and the API then checks and records them. Failed emails are retried after requests, and once a day by a scheduled call.

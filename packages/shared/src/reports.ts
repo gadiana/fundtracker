@@ -45,7 +45,7 @@ export interface ReportDoc {
   notes: string[];
   header: ReportHeader;
   signatories: { label: string; name: string; title: string }[];
-  paperSize: 'A4' | 'LETTER' | 'LEGAL';
+  paperSize: 'A4' | 'LETTER' | 'LEGAL' | 'FOLIO';
   timezone: string;
   generatedAt: string;
   generatedBy: string;

@@ -194,7 +194,7 @@ export interface Settings {
   reportPreparedByTitle: string | null;
   reportNotedByName: string | null;
   reportNotedByTitle: string | null;
-  reportPaperSize: 'A4' | 'LETTER' | 'LEGAL';
+  reportPaperSize: 'A4' | 'LETTER' | 'LEGAL' | 'FOLIO';
   /** every report's format (defaults filled in) */
   reportFormats: Record<ReportKind, ReportFormat>;
   emailSenderName: string | null;

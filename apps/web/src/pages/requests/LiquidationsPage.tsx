@@ -25,7 +25,7 @@ export function LiquidationsPage() {
 
   return (
     <>
-      <PageHeader title="Liquidations" description="Receipts for approved fund requests, and the change returned or reimbursed." />
+      <PageHeader title="Liquidations" />
       <Tabs tabs={tabs} current={scope} onChange={(tab) => setParams({ tab })} />
       <RequestList
         list={list}

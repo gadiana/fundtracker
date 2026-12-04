@@ -84,7 +84,7 @@ function FormatEditor({
   const doc = sampleDoc(kind, f, settings, ay?.label ?? '', logoSrc);
 
   return (
-    <div className="space-y-5">
+    <div className="@container space-y-5">
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Report" htmlFor="format-kind" className="min-w-56 flex-1">
           <Select id="format-kind" value={kind} onChange={(e) => setKind(e.target.value as ReportKind)}>
@@ -102,14 +102,16 @@ function FormatEditor({
         )}
       </div>
 
-      {/* one shrinkable column on small screens: the preview's full-size page must not widen it */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      {/* side by side only when the panel itself is wide enough (the settings menu takes room too);
+          the preview's full-size page must never widen the column */}
+      <div className="grid grid-cols-1 gap-6 @3xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-6">
           <Field label="Paper size" htmlFor="format-paper">
             <Select id="format-paper" value={f.paperSize} disabled={readOnly} onChange={(e) => update({ paperSize: e.target.value as ReportFormat['paperSize'] })}>
               <option value="A4">A4 (210 × 297 mm)</option>
               <option value="LETTER">Letter (8.5 × 11 in)</option>
               <option value="LEGAL">Legal (8.5 × 14 in)</option>
+              <option value="FOLIO">Long (8.5 × 13 in)</option>
             </Select>
           </Field>
 
@@ -279,7 +281,7 @@ function FormatEditor({
           </Group>
         </div>
 
-        <div className="min-w-0 lg:sticky lg:top-20 lg:self-start">
+        <div className="min-w-0 @3xl:sticky @3xl:top-20 @3xl:self-start">
           <div className="mb-2 flex items-center justify-between">
             <p className="text-sm font-medium text-slate-700">Preview</p>
             <Button variant="ghost" size="sm" onClick={() => setLarge(true)}>
@@ -452,7 +454,7 @@ function LogoList({
 }
 
 /** Paper sizes in millimetres, as the browser prints them. */
-const PAPER_MM = { A4: [210, 297], LETTER: [215.9, 279.4], LEGAL: [215.9, 355.6] } as const;
+const PAPER_MM = { A4: [210, 297], LETTER: [215.9, 279.4], LEGAL: [215.9, 355.6], FOLIO: [215.9, 330.2] } as const;
 const PX_PER_MM = 96 / 25.4;
 
 /** The report as a sheet of its paper size, scaled down to fit. */
