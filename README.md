@@ -7,7 +7,7 @@ A web app for a student organization to collect fees, track fund balances, handl
 - Student records, with CSV import and self-enrollment links
 - Fee collection with digital receipts and a QR status page
 - Fund balances and a full money history per fund
-- Fund requests, approvals and liquidation receipts
+- Fund requests (cash advance or reimbursement), approvals, cash release and liquidation receipts
 - Email and in-app notifications
 - Dashboard and printable reports (PDF, CSV)
 - Each academic year kept separate

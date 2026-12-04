@@ -1,6 +1,7 @@
 import { Prisma, type AcademicYear, type AySetting } from '@prisma/client';
 import {
   REPORT_TITLES,
+  RELEASE_METHOD_LABELS,
   centavosPlain,
   fillHeaderText,
   formatPersonName,
@@ -554,9 +555,21 @@ export async function liquidationReport(ctx: ReportContext, requestId: string): 
   // a moment, shown as its day in the AY's time zone
   const when = (d: Date) => formatReportCell(d.toISOString(), 'date', ctx.settings.timezone);
   const settledBy = l.settledByName ? `${l.settledByName}${l.settledByDesignation ? ` (${l.settledByDesignation})` : ''}` : '';
+  // paid first by the requestor: the fund pays back everything charged, there's no cash advance
+  const reimbursement = r.kind === 'reimbursement';
+  const release = r.releasedAt
+    ? [
+        `${when(r.releasedAt)} by ${r.releasedByName}${r.releasedByDesignation ? ` (${r.releasedByDesignation})` : ''}`,
+        r.releaseMethod && RELEASE_METHOD_LABELS[r.releaseMethod],
+        r.releaseReference && `Ref. ${r.releaseReference}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
   // the line that says what happened to the difference between the cash advance and what was used
-  const difference =
-    l.settlementKind === 'reimburse'
+  const difference = reimbursement
+    ? { label: l.settledAt ? `Reimbursed to ${r.requestorName}` : 'To reimburse to the requestor', value: owed, type: 'money' as const }
+    : l.settlementKind === 'reimburse'
       ? { label: l.settledAt ? `Excess reimbursed to ${r.requestorName}` : 'Reimbursement due to the requestor', value: owed, type: 'money' as const }
       : l.settlementKind === 'return'
         ? { label: l.settledAt ? 'Change returned by the requestor' : 'Change to return', value: owed, type: 'money' as const }
@@ -586,12 +599,14 @@ export async function liquidationReport(ctx: ReportContext, requestId: string): 
     subtitle: `${r.requestNo} · ${r.fundNameSnapshot}`,
     filters: [
       { label: 'Purpose', value: r.purpose },
-      { label: 'Date of use', value: formatReportCell(day(r.useAt), 'date', ctx.settings.timezone) },
+      { label: reimbursement ? 'Date paid' : 'Date of use', value: formatReportCell(day(r.useAt), 'date', ctx.settings.timezone) },
       { label: 'Requested by', value: `${r.requestorName}${r.requestorDesignation ? ` (${r.requestorDesignation})` : ''}` },
+      { label: 'Type', value: reimbursement ? 'Reimbursement (paid by the requestor first)' : 'Cash advance' },
+      ...(release ? [{ label: 'Cash released', value: release }] : []),
       { label: 'Liquidation', value: `Version ${l.version} · ${LIQUIDATION_STATUS[l.status] ?? l.status}` },
     ],
     summary: [
-      { label: 'Cash advance (approved)', value: approved, type: 'money' },
+      { label: reimbursement ? 'Approved amount' : 'Cash advance (approved)', value: approved, type: 'money' },
       { label: 'Total liquidated', value: used, type: 'money' },
       ...(absorbed ? [{ label: 'Charged to the fund', value: charged!, type: 'money' as const }] : []),
       difference,
@@ -652,6 +667,7 @@ export async function liquidationReport(ctx: ReportContext, requestId: string): 
     ],
     notes: [
       ...(l.remarks ? [`Remarks: ${l.remarks}`] : []),
+      ...(r.releaseNote ? [`Release note: ${r.releaseNote}`] : []),
       ...settlementNote,
       ...(entries.some((e) => e.attachments.length) ? ['The receipts are on the last pages, labelled R-1, R-2… as in the tables above.'] : []),
     ],
@@ -665,6 +681,15 @@ export async function liquidationReport(ctx: ReportContext, requestId: string): 
     annex: {
       title: 'Receipts',
       groups: [
+        ...(r.releaseFile && r.releasedAt
+          ? [
+              {
+                ref: 'Release',
+                caption: `Cash advance acknowledgment · PHP ${centavosPlain(Number(r.amountRequested))} · ${when(r.releasedAt)}`,
+                files: [{ url: `/api/files/${r.releaseFile.id}`, name: r.releaseFile.originalName, mimeType: r.releaseFile.mimeType }],
+              },
+            ]
+          : []),
         ...entries
           .filter((e) => e.attachments.length)
           .map((e) => ({

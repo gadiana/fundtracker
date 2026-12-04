@@ -1,4 +1,15 @@
-import type { AppRole, EventDefinition, EventTemplate, MembershipStatus, PasswordPolicy, Permission, ReportFormat, ReportKind } from '@sft/shared';
+import type {
+  AppRole,
+  EventDefinition,
+  EventTemplate,
+  FundRequestKind,
+  MembershipStatus,
+  PasswordPolicy,
+  Permission,
+  ReleaseMethod,
+  ReportFormat,
+  ReportKind,
+} from '@sft/shared';
 
 export interface AyEntry {
   id: string;
@@ -602,9 +613,22 @@ export interface LiquidationReceiptEntry {
   attachments: AttachedFile[];
 }
 
+/** The treasurer (or adviser) handing the approved cash advance to the requestor. */
+export interface CashRelease {
+  releasedAt: string;
+  releasedByName: string | null;
+  releasedByDesignation: string | null;
+  method: ReleaseMethod | null;
+  reference: string | null;
+  note: string | null;
+  file: AttachedFile | null;
+}
+
 export interface FundRequestDetail {
   id: string;
   requestNo: string;
+  /** cash advance (released first, liquidated after) or reimbursement (paid by the requestor first) */
+  kind: FundRequestKind;
   status: FundRequestStatus;
   statusLabel: string;
   fund: { id: string; name: string; isConfidential: boolean };
@@ -626,6 +650,8 @@ export interface FundRequestDetail {
   canceledByName: string | null;
   cancelReason: string | null;
   clearedAt: string | null;
+  /** when the cash advance was handed over (null until then, and always for a reimbursement) */
+  release: CashRelease | null;
   archivedAt: string | null;
   archivedByName: string | null;
   /** the adviser approved their own request */
@@ -655,6 +681,8 @@ export interface FundRequestView {
     canDecide: boolean;
     canCancel: boolean;
     canSubmitReceipt: boolean;
+    /** treasurer/adviser: hand over the approved cash advance */
+    canRelease: boolean;
     canReviewReceipt: boolean;
     /** treasurer/adviser: record the reimbursement or the returned change */
     canSettle: boolean;
@@ -667,8 +695,12 @@ export interface FundRequestView {
 export interface FundRequestRow {
   id: string;
   requestNo: string;
+  kind: FundRequestKind;
   status: FundRequestStatus;
   statusLabel: string;
+  /** approved cash advance whose cash hasn't been handed over yet */
+  awaitingRelease: boolean;
+  releasedAt: string | null;
   fundName: string;
   isConfidential: boolean;
   amount: number;

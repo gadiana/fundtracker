@@ -154,12 +154,14 @@ export function RequestList({
                     <span className="font-medium">{r.fundName}</span>
                     {r.isConfidential && <Lock className="size-3.5 text-slate-400" aria-label="Confidential" />}
                     <Badge tone={REQUEST_STATUS_TONE[r.status]}>{r.statusLabel}</Badge>
-                    {r.needsMyAction && <Badge tone="red">Needs your decision</Badge>}
+                    {r.kind === 'reimbursement' && <Badge>Reimbursement</Badge>}
+                    {r.awaitingRelease && <Badge tone="amber">Cash not released</Badge>}
+                    {r.needsMyAction && <Badge tone="red">{r.awaitingRelease ? 'To release' : 'Needs your decision'}</Badge>}
                     {badge(r)}
                   </div>
                   <p className="mt-0.5 truncate text-sm text-slate-600">{r.purpose}</p>
                   <p className="text-xs text-slate-500">
-                    {r.requestorName} ({r.requestorDesignation}) · filed {formatDate(r.submittedAt)} · use on {formatDate(r.useAt)}
+                    {r.requestorName} ({r.requestorDesignation}) · filed {formatDate(r.submittedAt)} · {r.kind === 'reimbursement' ? 'paid' : 'use'} on {formatDate(r.useAt)}
                   </p>
                 </div>
                 <div className="text-right">

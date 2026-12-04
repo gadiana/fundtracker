@@ -166,10 +166,11 @@ async function main() {
       attachmentIds: [await upload(`OR ${receiptNo}.pdf`, `Official Receipt No. ${receiptNo}`, [payee, ...items.map(([d, q, c]) => `${q} x ${d} @ PHP ${(c / 100).toFixed(2)}`)])],
     });
 
-    // 1. cleared: approved, liquidated with change, and the change returned
+    // 1. cleared: approved, cash released, liquidated with change, and the change returned
     if (!made.has(PURPOSES.assembly)) {
       const r = await file('Student Fee', 150_000, PURPOSES.assembly, 0, ['Attendees: about 120 students', 'Venue: CICS Function Hall']);
       await call('POST', `/fund-requests/${r.id}/approve`);
+      await call('POST', `/fund-requests/${r.id}/release`, { method: 'cash', reference: 'CV-0001', note: 'Cash voucher signed by the requestor.' });
       await call('POST', `/fund-requests/${r.id}/liquidations`, {
         receipts: [
           await receipt('Snacks', 'Mang Inasal Catering', '004512', [['Packed snacks', 120, 1_100]]),
@@ -185,13 +186,14 @@ async function main() {
     if (!made.has(PURPOSES.palaro)) {
       const r = await file('Palaro', 60_000, PURPOSES.palaro, 0, ['One 4 x 8 ft tarpaulin and two banners']);
       await call('POST', `/fund-requests/${r.id}/approve`);
+      await call('POST', `/fund-requests/${r.id}/release`, { method: 'gcash', reference: '1009 552 7781' });
       await call('POST', `/fund-requests/${r.id}/liquidations`, {
         receipts: [await receipt('Printing', 'PrintHub Zamboanga', '20931', [['Tarpaulin 4 x 8 ft', 1, 48_000], ['Banner 2 x 6 ft', 2, 8_500]])],
       });
       await call('POST', `/fund-requests/${r.id}/liquidations/${await latestLiquidation(r.id)}/approve`, { overAmount: 'reimburse' });
     }
 
-    // 3. approved, waiting for its receipts
+    // 3. approved, waiting for the treasurer to release the cash
     if (!made.has(PURPOSES.books)) {
       const r = await file('Books', 100_000, PURPOSES.books, 7, ['Printer: ZC Press', 'Balance due on delivery']);
       await call('POST', `/fund-requests/${r.id}/approve`);

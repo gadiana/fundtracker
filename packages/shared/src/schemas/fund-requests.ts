@@ -25,11 +25,29 @@ export const FUND_REQUEST_STATUS_LABELS: Record<FundRequestStatus, string> = {
   canceled: 'Canceled',
 };
 
+/**
+ * How the money reaches the requestor:
+ * - cash_advance: the treasurer releases the approved amount first; the requestor liquidates it after
+ * - reimbursement: the requestor pays first (or already paid); the fund pays them back once the
+ *   receipts are approved
+ */
+export const FUND_REQUEST_KINDS = ['cash_advance', 'reimbursement'] as const;
+export type FundRequestKind = (typeof FUND_REQUEST_KINDS)[number];
+export const FUND_REQUEST_KIND_LABELS: Record<FundRequestKind, string> = { cash_advance: 'Cash advance', reimbursement: 'Reimbursement' };
+
+/** A reimbursement may be for money spent up to this many days before it is filed. */
+export const REIMBURSEMENT_MAX_DAYS_BACK = 180;
+
+export const RELEASE_METHODS = ['cash', 'gcash', 'bank', 'other'] as const;
+export type ReleaseMethod = (typeof RELEASE_METHODS)[number];
+export const RELEASE_METHOD_LABELS: Record<ReleaseMethod, string> = { cash: 'Cash', gcash: 'GCash', bank: 'Bank transfer', other: 'Other' };
+
 export const fundRequestCreateSchema = z.object({
+  kind: z.enum(FUND_REQUEST_KINDS).default('cash_advance'),
   fundId: z.string().uuid('Choose a fund'),
   amount: centavos,
   purpose: z.string().trim().min(3, 'Describe what the money is for').max(500),
-  /** when the money will be used */
+  /** when the money will be used; for a reimbursement, when it was (or will be) paid */
   useAt: z.coerce.date({ error: 'Choose the date of use' }),
   attachmentIds,
 });
@@ -101,5 +119,16 @@ export const settlementSchema = z.object({
   attachmentId: z.string().uuid().nullish(),
 });
 export type SettlementInput = z.input<typeof settlementSchema>;
+
+/** The treasurer (or adviser) hands the cash advance to the requestor. */
+export const releaseSchema = z.object({
+  method: z.enum(RELEASE_METHODS, { error: 'Choose how the money was given' }),
+  /** GCash or bank reference number */
+  reference: optionalNote(60),
+  note: optionalNote(500),
+  /** photo of the acknowledgment the requestor signed, optional */
+  attachmentId: z.string().uuid().nullish(),
+});
+export type ReleaseInput = z.input<typeof releaseSchema>;
 
 export const revisionSchema = z.object({ message: optionalNote(500) });

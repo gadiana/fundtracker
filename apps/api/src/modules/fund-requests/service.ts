@@ -72,8 +72,9 @@ export async function canViewRequest(
   if (request.requestorId === viewer.userId) return true;
   if (request.fund.isConfidential && !viewer.perms.includes('view_confidential')) return false;
   if (viewer.perms.includes('manage')) return true;
-  // the treasurer opens it to record the reimbursement or the returned change
+  // the treasurer opens it to release the cash, or to record the reimbursement or the returned change
   if (viewer.perms.includes('collect') && request.status === 'settlement_due') return true;
+  if (viewer.perms.includes('collect') && request.status === 'approved' && request.kind === 'cash_advance' && !request.releasedAt) return true;
   const [forRequest, forLiquidation] = await Promise.all([
     approversFor(prisma, academicYearId, 'request', request.fund),
     approversFor(prisma, academicYearId, 'liquidation', request.fund),
@@ -86,6 +87,7 @@ export type EntryWithAll = LiquidationEntry & { items: LiquidationItem[]; attach
 
 export type RequestWithAll = FundRequest & {
   fund: Fund;
+  releaseFile: StoredFile | null;
   decisions: FundRequestDecision[];
   attachments: FileLink[];
   liquidations: (LiquidationReceipt & { decisions: LiquidationDecision[]; attachments: FileLink[]; entries: EntryWithAll[]; settlementFile: StoredFile | null })[];
@@ -95,6 +97,7 @@ const files = { include: { file: true }, orderBy: { sortOrder: 'asc' } } as cons
 
 export const requestInclude = {
   fund: true,
+  releaseFile: true,
   decisions: { orderBy: { decidedAt: 'asc' } },
   attachments: files,
   liquidations: {
@@ -145,6 +148,7 @@ export function serializeRequest(r: RequestWithAll) {
   return {
     id: r.id,
     requestNo: r.requestNo,
+    kind: r.kind,
     status: r.status,
     statusLabel: FUND_REQUEST_STATUS_LABELS[r.status],
     fund: { id: r.fundId, name: r.fundNameSnapshot, isConfidential: r.fund.isConfidential },
@@ -166,6 +170,17 @@ export function serializeRequest(r: RequestWithAll) {
     canceledByName: r.canceledByName,
     cancelReason: r.cancelReason,
     clearedAt: r.clearedAt,
+    release: r.releasedAt
+      ? {
+          releasedAt: r.releasedAt,
+          releasedByName: r.releasedByName,
+          releasedByDesignation: r.releasedByDesignation,
+          method: r.releaseMethod,
+          reference: r.releaseReference,
+          note: r.releaseNote,
+          file: r.releaseFile ? storedFileView(r.releaseFile) : null,
+        }
+      : null,
     archivedAt: r.archivedAt,
     archivedByName: r.archivedByName,
     selfApproved: selfApproved(r.requestorId, r.decisions),
@@ -217,8 +232,8 @@ export async function tellPeople(academicYearId: string, people: Recipient[], ke
     ayId: academicYearId,
     to: people,
     vars: { ...requestVars(r), ...vars },
-    // receipt events open the request's Liquidation page
-    linkPath: key.startsWith('liquidation.') ? `/liquidations/${r.id}` : `/requests/${r.id}`,
+    // receipt events (and the cash release, after which the receipts come) open the request's Liquidation page
+    linkPath: key.startsWith('liquidation.') || key === 'fund_request.released' ? `/liquidations/${r.id}` : `/requests/${r.id}`,
     entityType: 'fund_request',
     entityId: r.id,
   });

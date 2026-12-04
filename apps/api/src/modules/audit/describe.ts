@@ -1,5 +1,5 @@
 import type { AuditLog, Prisma } from '@prisma/client';
-import { REPORT_TITLES, formatCentavos, formatPersonName } from '@sft/shared';
+import { REPORT_TITLES, RELEASE_METHOD_LABELS, formatCentavos, formatPersonName, type ReleaseMethod } from '@sft/shared';
 import { prisma } from '../../db';
 import { defaultReportFormat } from '../reports/formats';
 
@@ -477,7 +477,10 @@ function describeOne(r: AuditLog, names: Map<string, string>): Described {
       const no = pick('requestNo') || 'a fund request';
       switch (r.action) {
         case 'create':
-          return say(`filed fund request ${no}: ${peso(after.amount)} from ${show('', after.fund)}`, fields(after, ['purpose', 'useAt']));
+          return say(
+            `filed ${after.kind === 'reimbursement' ? 'reimbursement request' : 'fund request'} ${no}: ${peso(after.amount)} from ${show('', after.fund)}`,
+            fields(after, ['purpose', 'useAt']),
+          );
         case 'approve':
           return say(
             after.status === 'approved' ? `approved fund request ${no}` : `approved fund request ${no} (waiting for other approvers)`,
@@ -492,6 +495,13 @@ function describeOne(r: AuditLog, names: Map<string, string>): Described {
         case 'unarchive':
           return say(`brought back fund request ${no} from the archive`);
         default:
+          if (after.released === true) {
+            return say(`released the cash for fund request ${no}`, [
+              `Amount: ${peso(after.amount)}`,
+              `Method: ${RELEASE_METHOD_LABELS[after.method as ReleaseMethod] ?? show('', after.method)}${after.reference ? ` · Ref. ${show('', after.reference)}` : ''}`,
+              ...(after.note ? [`Note: ${show('', after.note)}`] : []),
+            ]);
+          }
           return say(`changed fund request ${no}`);
       }
     }

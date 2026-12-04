@@ -10,7 +10,10 @@ import {
   fundRequestCreateSchema,
   liquidationApproveSchema,
   liquidationCreateSchema,
+  REIMBURSEMENT_MAX_DAYS_BACK,
   rejectSchema,
+  RELEASE_METHOD_LABELS,
+  releaseSchema,
   revisionSchema,
   settlementSchema,
 } from '@sft/shared';
@@ -140,6 +143,7 @@ async function waitingFor(academicYearId: string, userId: string, perms: readonl
   for (const r of rows) {
     const latest = r.liquidations.at(-1);
     if (r.status === 'settlement_due' && canSettle(perms, r.requestorId, userId)) waiting.add(r.id);
+    if (awaitingRelease(r) && canSettle(perms, r.requestorId, userId)) waiting.add(r.id);
     if (r.status === 'pending' && isIn(await approvers('request', r), userId) && !r.decisions.some((d) => d.approverId === userId)) waiting.add(r.id);
     if (
       r.status === 'receipt_submitted' &&
@@ -153,7 +157,9 @@ async function waitingFor(academicYearId: string, userId: string, perms: readonl
   return waiting;
 }
 
-const awaitingDecision: Prisma.FundRequestWhereInput = { status: { in: ['pending', 'receipt_submitted', 'settlement_due'] } };
+const awaitingDecision: Prisma.FundRequestWhereInput = {
+  OR: [{ status: { in: ['pending', 'receipt_submitted', 'settlement_due'] } }, { status: 'approved', kind: 'cash_advance', releasedAt: null }],
+};
 
 /** The numbers on the "To approve" / "To review" tabs and in the menu. */
 fundRequestsRouter.get('/counts', async (req, res) => {
@@ -162,9 +168,14 @@ fundRequestsRouter.get('/counts', async (req, res) => {
   const rows = await db.fundRequest.findMany({ where: { fund: visibleFundsWhere(perms), ...awaitingDecision }, include: requestInclude });
   const waiting = await waitingFor(ay.id, userId, perms, rows);
   const waitingIn = (stage: string) => rows.filter((r) => waiting.has(r.id) && stageOf(r) === stage).length;
-  // approved requests of this user that still need a liquidation (or a revised one)
+  // approved requests of this user that still need a liquidation (or a revised one); a cash advance only once the cash is in hand
   const toLiquidate = await db.fundRequest.count({
-    where: { requestorId: userId, archivedAt: null, status: { in: ['approved', 'revision_requested'] }, fund: visibleFundsWhere(perms) },
+    where: {
+      requestorId: userId,
+      archivedAt: null,
+      fund: visibleFundsWhere(perms),
+      OR: [{ status: 'revision_requested' }, { status: 'approved', OR: [{ kind: 'reimbursement' }, { releasedAt: { not: null } }] }],
+    },
   });
   res.json({
     toApprove: waiting.size,
@@ -209,8 +220,11 @@ fundRequestsRouter.get('/', async (req, res) => {
     items.push({
       id: r.id,
       requestNo: r.requestNo,
+      kind: r.kind,
       status: r.status,
       statusLabel: FUND_REQUEST_STATUS_LABELS[r.status],
+      awaitingRelease: awaitingRelease(r),
+      releasedAt: r.releasedAt,
       fundName: r.fundNameSnapshot,
       isConfidential: r.fund.isConfidential,
       amount: Number(r.amountRequested),
@@ -241,8 +255,13 @@ fundRequestsRouter.post('/', requireOpenAy, async (req, res) => {
   if (!fund) throw notFound('Fund not found.');
   const settings = await prisma.aySetting.findUniqueOrThrow({ where: { academicYearId: ay.id } });
   // compared as calendar dates in the AY's time zone, so "today" is always allowed
-  if (localDate(settings.timezone, body.useAt) < localDate(settings.timezone)) {
-    throw badRequest('DATE_IN_PAST', 'The date of use can’t be before today.');
+  const useDay = localDate(settings.timezone, body.useAt);
+  const today = localDate(settings.timezone);
+  if (body.kind === 'cash_advance' && useDay < today) {
+    throw badRequest('DATE_IN_PAST', 'The date of use can’t be before today. If the money was already spent, file it as a reimbursement.');
+  }
+  if (body.kind === 'reimbursement' && useDay < localDate(settings.timezone, new Date(Date.now() - REIMBURSEMENT_MAX_DAYS_BACK * 86_400_000))) {
+    throw badRequest('DATE_TOO_OLD', `A reimbursement can only be for money spent in the last ${REIMBURSEMENT_MAX_DAYS_BACK} days.`);
   }
   if (settings.requireRequestAttachment && body.attachmentIds.length === 0) {
     throw badRequest('ATTACHMENT_REQUIRED', 'Attach a photo or PDF of the approved request document.');
@@ -259,6 +278,7 @@ fundRequestsRouter.post('/', requireOpenAy, async (req, res) => {
       data: {
         academicYearId: ay.id,
         requestNo: `FR-${String(counter).padStart(4, '0')}`,
+        kind: body.kind,
         fundId: fund.id,
         fundNameSnapshot: fund.name,
         requestorId: req.user!.id,
@@ -279,7 +299,7 @@ fundRequestsRouter.post('/', requireOpenAy, async (req, res) => {
       action: 'create',
       entityType: 'fund_request',
       entityId: request.id,
-      after: { requestNo: request.requestNo, fund: fund.name, amount: body.amount, purpose: body.purpose, useAt: body.useAt, attachments: fileIds.length },
+      after: { requestNo: request.requestNo, kind: body.kind, fund: fund.name, amount: body.amount, purpose: body.purpose, useAt: body.useAt, attachments: fileIds.length },
       req,
     });
     return request;
@@ -320,8 +340,9 @@ fundRequestsRouter.get('/:id', async (req, res) => {
     viewer: {
       isRequestor: r.requestorId === userId,
       canDecide: open && r.status === 'pending' && isIn(requestApprovers, userId) && !r.decisions.some((d) => d.approverId === userId),
-      canCancel: open && perms.includes('manage') && (r.status === 'approved' || r.status === 'revision_requested'),
-      canSubmitReceipt: open && r.requestorId === userId && (r.status === 'approved' || r.status === 'revision_requested'),
+      canCancel: open && perms.includes('manage') && (r.status === 'approved' || r.status === 'revision_requested') && !r.releasedAt,
+      canRelease: open && awaitingRelease(r) && canSettle(perms, r.requestorId, userId),
+      canSubmitReceipt: open && r.requestorId === userId && (r.status === 'revision_requested' || (r.status === 'approved' && !awaitingRelease(r))),
       canReviewReceipt:
         open &&
         r.status === 'receipt_submitted' &&
@@ -433,7 +454,13 @@ fundRequestsRouter.post('/:id/approve', requireOpenAy, async (req, res) => {
   });
 
   if (result.final) {
-    await tellRequestor(ay.id, result.r, actor.id, 'fund_request.approved', { approverName: actor.name });
+    await tellRequestor(ay.id, result.r, actor.id, 'fund_request.approved', {
+      approverName: actor.name,
+      nextStep:
+        result.r.kind === 'reimbursement'
+          ? 'Upload the receipts of what you paid. Once they are approved, the treasurer pays you back.'
+          : 'The treasurer will release the cash to you. Upload the receipts after you use it.',
+    });
   }
   res.json({ final: result.final });
 });
@@ -481,7 +508,10 @@ fundRequestsRouter.post('/:id/reject', requireOpenAy, async (req, res) => {
   res.json({ ok: true });
 });
 
-/** The adviser can cancel an approved request; its reserved amount becomes available again. */
+/**
+ * The adviser can cancel an approved request; its reserved amount becomes available again.
+ * Not once the cash was released: then the requestor liquidates it and returns what is left.
+ */
 fundRequestsRouter.post('/:id/cancel', requireOpenAy, async (req, res) => {
   const { reason } = cancelRequestSchema.parse(req.body);
   const { ay, actor, perms } = ctxOf(req);
@@ -492,6 +522,9 @@ fundRequestsRouter.post('/:id/cancel', requireOpenAy, async (req, res) => {
     const r = await lockRequest(tx, ay.id, id);
     if (r.status !== 'approved' && r.status !== 'revision_requested') {
       throw conflict('CANNOT_CANCEL', `Only approved requests can be canceled. ${r.requestNo} is ${FUND_REQUEST_STATUS_LABELS[r.status].toLowerCase()}.`);
+    }
+    if (r.releasedAt) {
+      throw conflict('ALREADY_RELEASED', `The cash for ${r.requestNo} was already released to ${r.requestorName}. They liquidate what was spent and return the rest.`);
     }
     await tx.fundRequest.update({
       where: { id: r.id },
@@ -530,6 +563,9 @@ fundRequestsRouter.post('/:id/liquidations', requireOpenAy, async (req, res) => 
     if (r.requestorId !== actor.id) throw forbidden('Only the person who filed the request can submit its receipt.');
     if (r.status !== 'approved' && r.status !== 'revision_requested') {
       throw conflict('NOT_APPROVED', `A receipt can only be submitted for an approved request. ${r.requestNo} is ${FUND_REQUEST_STATUS_LABELS[r.status].toLowerCase()}.`);
+    }
+    if (awaitingRelease(r)) {
+      throw conflict('NOT_RELEASED', `The cash for ${r.requestNo} hasn’t been released yet. Submit the receipts after the treasurer gives you the money.`);
     }
     const fileIds = await claimFiles(tx, ay.id, actor.id!, body.receipts.flatMap((e) => e.attachmentIds), r.id);
     const liquidation = await tx.liquidationReceipt.create({
@@ -664,10 +700,20 @@ fundRequestsRouter.post('/:id/liquidations/:lid/approve', requireOpenAy, async (
     const approved = new Set([...latest.decisions.filter((d) => d.decision === 'approved').map((d) => d.approverId), actor.id!]);
     const final = latest.approvalRule === 'any_one' || approvers.every((a) => approved.has(a.userId));
 
-    // what the fund pays, and what is left to settle with the requestor (they got the approved amount as cash)
+    // what the fund pays, and what is left to settle with the requestor: on a cash advance they got
+    // the approved amount as cash; on a reimbursement they paid everything themselves
     const charged = absorb ? latest.approvedAmount : latest.fundUsed;
     const diff = charged - latest.approvedAmount;
-    const settlement = diff > 0n ? { kind: 'reimburse' as const, amount: diff } : latest.fundUsed < latest.approvedAmount ? { kind: 'return' as const, amount: latest.approvedAmount - latest.fundUsed } : null;
+    const settlement =
+      r.kind === 'reimbursement'
+        ? charged > 0n
+          ? { kind: 'reimburse' as const, amount: charged }
+          : null
+        : diff > 0n
+          ? { kind: 'reimburse' as const, amount: diff }
+          : latest.fundUsed < latest.approvedAmount
+            ? { kind: 'return' as const, amount: latest.approvedAmount - latest.fundUsed }
+            : null;
 
     if (final) {
       await tx.$queryRaw`SELECT id FROM funds WHERE id = ${r.fundId}::uuid FOR UPDATE`;
@@ -737,7 +783,7 @@ fundRequestsRouter.post('/:id/liquidations/:lid/approve', requireOpenAy, async (
       nextStep: !s
         ? `${result.r.requestNo} is cleared.`
         : s.kind === 'reimburse'
-          ? `The fund owes you ${formatCentavos(Number(s.amount))}. The treasurer will reimburse you and record it.`
+          ? `The fund owes you ${formatCentavos(Number(s.amount))}. The treasurer will pay you back and record it.`
           : `Please return the change of ${formatCentavos(Number(s.amount))} to the treasurer, who will record it.`,
     });
   }
@@ -750,6 +796,77 @@ fundRequestsRouter.post('/:id/liquidations/:lid/approve', requireOpenAy, async (
  */
 const canSettle = (perms: readonly string[], requestorId: string, userId: string) =>
   perms.includes('manage') || (perms.includes('collect') && requestorId !== userId);
+
+/** An approved cash advance whose cash hasn't been handed over yet. */
+const awaitingRelease = (r: Pick<RequestWithAll, 'kind' | 'status' | 'releasedAt'>) => r.kind === 'cash_advance' && r.status === 'approved' && !r.releasedAt;
+
+/**
+ * The treasurer (or the adviser) hands the approved cash advance to the requestor: records when,
+ * how (cash, GCash, bank) and an optional photo of the signed acknowledgment. Only then can the
+ * requestor liquidate it.
+ */
+fundRequestsRouter.post('/:id/release', requireOpenAy, async (req, res) => {
+  const body = releaseSchema.parse(req.body);
+  const { ay, actor, perms } = ctxOf(req);
+  const { id } = await loadRequest(req);
+
+  const r = await prisma.$transaction(async (tx) => {
+    const r = await lockRequest(tx, ay.id, id);
+    if (!canSettle(perms, r.requestorId, actor.id!)) {
+      throw forbidden(r.requestorId === actor.id ? 'Someone else has to release the cash for your own request.' : 'Only the treasurer or the adviser can release the cash.');
+    }
+    if (!awaitingRelease(r)) {
+      throw conflict('NOTHING_TO_RELEASE', r.releasedAt ? `The cash for ${r.requestNo} was already released.` : `${r.requestNo} has no cash to release.`);
+    }
+    const [fileId] = body.attachmentId ? await claimFiles(tx, ay.id, actor.id!, [body.attachmentId]) : [];
+    if (
+      fileId &&
+      ((await tx.fundRequest.count({ where: { releaseFileId: fileId } })) || (await tx.liquidationReceipt.count({ where: { settlementFileId: fileId } })))
+    ) {
+      throw badRequest('ALREADY_ATTACHED', 'That photo already belongs to another request.');
+    }
+    const updated = await tx.fundRequest.update({
+      where: { id: r.id },
+      data: {
+        releasedAt: new Date(),
+        releasedById: actor.id,
+        releasedByName: actor.name,
+        releasedByDesignation: actor.designation ?? null,
+        releaseMethod: body.method,
+        releaseReference: body.reference ?? null,
+        releaseNote: body.note ?? null,
+        releaseFileId: fileId ?? null,
+      },
+      include: requestInclude,
+    });
+    await writeAudit(tx, {
+      ayId: ay.id,
+      actor,
+      action: 'update',
+      entityType: 'fund_request',
+      entityId: r.id,
+      before: { released: false },
+      after: {
+        released: true,
+        requestNo: r.requestNo,
+        amount: Number(r.amountRequested),
+        method: body.method,
+        reference: body.reference ?? null,
+        note: body.note ?? null,
+        proof: Boolean(fileId),
+      },
+      req,
+    });
+    return updated;
+  });
+
+  await tellRequestor(ay.id, r, actor.id, 'fund_request.released', {
+    releasedByName: actor.name,
+    amount: formatCentavos(Number(r.amountRequested)),
+    method: RELEASE_METHOD_LABELS[body.method],
+  });
+  res.json({ ok: true });
+});
 
 /**
  * The treasurer paid the requestor the excess, or got the change back. Records who, when and
@@ -770,7 +887,10 @@ fundRequestsRouter.post('/:id/settle', requireOpenAy, async (req, res) => {
       throw conflict('NOTHING_TO_SETTLE', 'There is nothing to settle on this request.');
     }
     const [fileId] = body.attachmentId ? await claimFiles(tx, ay.id, actor.id!, [body.attachmentId]) : [];
-    if (fileId && (await tx.liquidationReceipt.count({ where: { settlementFileId: fileId } }))) {
+    if (
+      fileId &&
+      ((await tx.liquidationReceipt.count({ where: { settlementFileId: fileId } })) || (await tx.fundRequest.count({ where: { releaseFileId: fileId } })))
+    ) {
       throw badRequest('ALREADY_ATTACHED', 'That photo already belongs to another request.');
     }
     const settledAt = new Date();

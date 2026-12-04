@@ -145,6 +145,24 @@ enum RequestDecision {
   @@map("request_decision")
 }
 
+/// cash_advance: the treasurer gives the money first; reimbursement: the requestor pays first and is paid back
+enum FundRequestKind {
+  cash_advance
+  reimbursement
+
+  @@map("fund_request_kind")
+}
+
+/// how the cash advance was handed to the requestor
+enum ReleaseMethod {
+  cash
+  gcash
+  bank
+  other
+
+  @@map("release_method")
+}
+
 /// used more than approved → reimburse the requestor; used less → the requestor returns the change
 enum SettlementKind {
   reimburse
@@ -415,6 +433,7 @@ model StoredFile {
   receiptLogoFor    AySetting[]          @relation("SettingsReceiptLogo")
   attachments       Attachment[]
   settlementProofOf LiquidationReceipt[] @relation("SettlementProof")
+  releaseProofOf    FundRequest[]        @relation("ReleaseProof")
 
   @@unique([id, academicYearId])
   @@index([storageKey])
@@ -820,6 +839,7 @@ model FundRequest {
   requestorName         String            @map("requestor_name")
   requestorDesignation  String            @map("requestor_designation")
   amountRequested       BigInt            @map("amount_requested")
+  kind                  FundRequestKind   @default(cash_advance)
   purpose               String
   useAt                 DateTime          @map("use_at") @db.Timestamptz(6)
   status                FundRequestStatus @default(pending)
@@ -838,6 +858,15 @@ model FundRequest {
   canceledByName        String?           @map("canceled_by_name")
   cancelReason          String?           @map("cancel_reason")
   clearedAt             DateTime?         @map("cleared_at") @db.Timestamptz(6)
+  /// a cash advance: when the treasurer handed the approved amount to the requestor
+  releasedAt            DateTime?         @map("released_at") @db.Timestamptz(6)
+  releasedById          String?           @map("released_by") @db.Uuid
+  releasedByName        String?           @map("released_by_name")
+  releasedByDesignation String?           @map("released_by_designation")
+  releaseMethod         ReleaseMethod?    @map("release_method")
+  releaseReference      String?           @map("release_reference") @db.VarChar(60)
+  releaseNote           String?           @map("release_note")
+  releaseFileId         String?           @map("release_file_id") @db.Uuid
   /// finished requests (cleared, rejected, canceled) can be archived to keep the lists short
   archivedAt            DateTime?         @map("archived_at") @db.Timestamptz(6)
   archivedById          String?           @map("archived_by") @db.Uuid
@@ -850,6 +879,7 @@ model FundRequest {
   decisions    FundRequestDecision[]
   liquidations LiquidationReceipt[]
   attachments  Attachment[]
+  releaseFile  StoredFile?           @relation("ReleaseProof", fields: [releaseFileId, academicYearId], references: [id, academicYearId], onDelete: Restrict, map: "fund_requests_release_file_fkey")
 
   @@unique([academicYearId, requestNo])
   @@unique([id, academicYearId])

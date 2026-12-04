@@ -124,6 +124,7 @@ describe('use-of-fund history and usage report', () => {
       201,
     ).body;
     expectStatus(await adviser.post(`/fund-requests/${r.id}/approve`), 200);
+    expectStatus(await adviser.post(`/fund-requests/${r.id}/release`, { method: 'cash' }), 200);
     const receipt = expectStatus(await president.upload('/uploads', pngBuffer(), 'or.png'), 201).body.id;
     expectStatus(await president.post(`/fund-requests/${r.id}/liquidations`, oneReceipt(27_550, [receipt])), 201);
     const lid = (await prisma.liquidationReceipt.findFirstOrThrow({ where: { fundRequestId: r.id } })).id;
