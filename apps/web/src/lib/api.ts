@@ -114,6 +114,25 @@ export async function uploadFile<T>(path: string, file: File): Promise<T> {
   return data as T;
 }
 
+type DirectStart = { direct: false } | { direct: true; pathname: string; token: string; ticket: string };
+
+/**
+ * One request document. Where the server's host caps request sizes (Vercel), the file goes
+ * straight to file storage and the server then checks and records it; otherwise it is sent
+ * through the API like any upload.
+ */
+export async function uploadAttachment<T>(file: File): Promise<T> {
+  const start = await api<DirectStart>('/uploads/direct', { method: 'POST', body: { name: file.name, size: file.size } });
+  if (!start.direct) return uploadFile<T>('/uploads', file);
+  const { put } = await import('@vercel/blob/client');
+  try {
+    await put(start.pathname, file, { access: 'private', token: start.token, multipart: file.size > 8 * 1024 * 1024 });
+  } catch {
+    throw new ApiError(0, 'UPLOAD_ERROR', 'The upload did not finish. Check your connection and try again.');
+  }
+  return api<T>('/uploads/direct/finish', { method: 'POST', body: { ticket: start.ticket } });
+}
+
 /** Validation errors as one readable sentence, using friendly field names when given. */
 export function describeError(err: unknown, labels: Record<string, string> = {}) {
   if (err instanceof ApiError) {

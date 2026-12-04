@@ -1,16 +1,30 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { del, get, put } from '@vercel/blob';
+import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { config } from '../config';
 
 /**
  * Where uploaded files live. Only this interface is used by the app, so the
- * local-disk implementation can be swapped for S3 (or similar) later.
- * Files are write-once: a key is never overwritten or deleted.
+ * storage can be swapped without touching the rest.
+ * Files are write-once: a key is never overwritten, and only a rejected upload is ever deleted.
  */
 export interface FileStorage {
   readonly driver: string;
   put(key: string, data: Buffer): Promise<void>;
   get(key: string): Promise<Buffer>;
+  /** The file as a stream, so a large one never has to sit in memory. */
+  open(key: string): Promise<Readable>;
+  /**
+   * A short-lived token that lets the browser upload one file straight to `key`, for hosts that
+   * cap request sizes. Storages without it take every file through the API.
+   */
+  uploadToken?(key: string, maxBytes: number): Promise<string>;
+  /** Removes a file that no record points to (a direct upload that was turned down). */
+  discard?(key: string): Promise<void>;
 }
 
 export class LocalDiskStorage implements FileStorage {
@@ -37,6 +51,56 @@ export class LocalDiskStorage implements FileStorage {
   get(key: string) {
     return readFile(this.pathFor(key));
   }
+
+  async open(key: string) {
+    const path = this.pathFor(key);
+    // fail before any header is sent if the file is missing
+    await stat(path);
+    return createReadStream(path);
+  }
 }
 
-export const storage: FileStorage = new LocalDiskStorage(config.UPLOAD_DIR);
+/** Private files in a Vercel Blob store; only the API can read them. */
+export class VercelBlobStorage implements FileStorage {
+  readonly driver = 'vercel-blob';
+
+  constructor(private readonly readWriteToken?: string) {}
+
+  async put(key: string, data: Buffer) {
+    await put(key, data, { access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType: 'application/octet-stream' });
+  }
+
+  async open(key: string) {
+    const found = await get(key, { access: 'private' });
+    if (!found || found.statusCode !== 200) throw Object.assign(new Error(`Stored file not found: ${key}`), { code: 'ENOENT' });
+    return Readable.fromWeb(found.stream as WebReadableStream<Uint8Array>);
+  }
+
+  async get(key: string) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of await this.open(key)) chunks.push(Buffer.from(chunk as Uint8Array));
+    return Buffer.concat(chunks);
+  }
+
+  async discard(key: string) {
+    await del(key);
+  }
+
+  get uploadToken() {
+    const token = this.readWriteToken;
+    if (!token) return undefined;
+    return (key: string, maxBytes: number) =>
+      generateClientTokenFromReadWriteToken({
+        token,
+        pathname: key,
+        maximumSizeInBytes: maxBytes,
+        validUntil: Date.now() + 15 * 60_000,
+        addRandomSuffix: false,
+        allowOverwrite: false,
+      });
+  }
+}
+
+/** A Blob store when one is connected (its token is in the environment), otherwise the local folder. */
+export const storage: FileStorage =
+  config.BLOB_READ_WRITE_TOKEN || config.BLOB_STORE_ID ? new VercelBlobStorage(config.BLOB_READ_WRITE_TOKEN) : new LocalDiskStorage(config.UPLOAD_DIR);
