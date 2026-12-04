@@ -4,23 +4,50 @@
  *
  * They are made through the API itself, as the AY's adviser, so they pass the same checks and
  * leave the same receipts, balances, notifications and activity log as when done in the app.
- * Run it after `npm run db:seed` and after the adviser has signed up. It does nothing when the AY
- * already has payments, so running it again is safe.
+ * Run it after `npm run db:seed` and after the adviser has signed up. Running it again finishes what
+ * an interrupted run left and adds nothing twice; it does nothing in an AY that has payments or
+ * fund requests of its own.
  *
  * No email is sent: the mail server is switched off for this run, and the emails it would have
  * sent are not kept.
  */
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 
 process.env.SMTP_HOST = '';
+// run from a build server, every query may cross an ocean: give transactions time
+process.env.DB_TRANSACTION_TIMEOUT_MS ||= '60000';
 
 const { createApp } = await import('../src/app');
 const { prisma } = await import('../src/db');
 const { COOKIES, signAccessToken } = await import('../src/lib/session');
 
 const AY_START_YEAR = 2026;
+
+/** The same key for the same sample payment on every run, so a second run finds it instead of paying twice. */
+function sampleKey(ayId: string, label: string) {
+  const h = createHash('sha256').update(`sample-payment:${ayId}:${label}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/** [label, student number, amount in centavos, notes]; 'wrong' is voided after it is posted. */
+const PAYMENTS: [string, string, number, string?][] = [
+  ...['1001', '1003', '1004', '1005', '1008', '1009', '1010'].map((n): [string, string, number] => [n, n, 95_000]),
+  ['1011', '1011', 50_000, 'Will pay the rest next week'],
+  ['1012', '1012', 30_000],
+  ['wrong', '1007', 95_000],
+  ['1006', '1006', 95_000, 'Paid by the parent'],
+  ['1007', '1007', 60_000],
+];
+
+const PURPOSES = {
+  assembly: 'Snacks and water for the general assembly',
+  palaro: 'Tarpaulin and banners for the Palaro',
+  books: 'Down payment for the yearbook print run',
+  party: 'Decorations for the Christmas party',
+  jackets: 'Jackets for the officers',
+};
 
 /** A one-page PDF with a bold title and some lines, standing in for a scanned document. */
 function samplePdf(title: string, lines: string[]) {
@@ -58,10 +85,23 @@ async function main() {
   const ay = await prisma.academicYear.findUnique({ where: { startYear: AY_START_YEAR } });
   if (!ay) return console.info('Sample transactions skipped: run the seed first.');
   if (ay.status !== 'open') return console.info(`Sample transactions skipped: AY ${ay.label} is closed.`);
-  if (await prisma.payment.count({ where: { academicYearId: ay.id } })) return console.info(`Sample transactions skipped: AY ${ay.label} already has payments.`);
   const adviser = await prisma.userAyRole.findFirst({ where: { academicYearId: ay.id, role: 'adviser', status: 'active' } });
   if (!adviser) return console.info(`Sample transactions skipped: AY ${ay.label} has no adviser yet. Sign up first, then run this again.`);
 
+  // Payments without one of the sample keys are the AY's own, unless they are exactly the start of
+  // the sample list, made by the adviser (an earlier version of this script used random keys).
+  const keys = PAYMENTS.map(([label]) => sampleKey(ay.id, label));
+  const others = await prisma.payment.findMany({
+    where: { academicYearId: ay.id, idempotencyKey: { notIn: keys } },
+    orderBy: { createdAt: 'asc' },
+    select: { studentNumberSnapshot: true, amount: true, processedById: true, status: true },
+  });
+  const earlierRun = others.every(
+    (p, i) => PAYMENTS[i]?.[0] !== 'wrong' && p.studentNumberSnapshot === PAYMENTS[i]?.[1] && Number(p.amount) === PAYMENTS[i]?.[2] && p.processedById === adviser.userId && p.status === 'posted',
+  );
+  const ownRequests = await prisma.fundRequest.count({ where: { academicYearId: ay.id, purpose: { notIn: Object.values(PURPOSES) } } });
+  if (!earlierRun || ownRequests) return console.info(`Sample transactions skipped: AY ${ay.label} already has payments or fund requests of its own.`);
+  const alreadyPaid = others.length;
   // a short session of the adviser's own, removed again at the end
   const session = await prisma.userSession.create({
     data: { userId: adviser.userId, refreshTokenHash: randomBytes(32).toString('hex'), userAgent: 'Sample data', expiresAt: new Date(Date.now() + 15 * 60_000) },
@@ -102,15 +142,15 @@ async function main() {
     const fund = (name: string) => funds.find((f) => f.name === name)!.id;
 
     // payments: amounts in centavos, applied to the funds in their priority order
-    const pay = (n: string, amount: number, notes?: string) =>
-      call<{ receipt: { id: string } }>('POST', '/payments', { idempotencyKey: randomUUID(), studentId: byNumber(n).id, amount, notes });
-    for (const n of ['1001', '1003', '1004', '1005', '1008', '1009', '1010']) await pay(n, 95_000);
-    await pay('1011', 50_000, 'Will pay the rest next week');
-    await pay('1012', 30_000);
-    const wrong = await pay('1007', 95_000);
-    await call('POST', `/payments/${wrong.receipt.id}/void`, { reason: 'Posted to the wrong student; the payment was from Carlo Bautista.' });
-    await pay('1006', 95_000, 'Paid by the parent');
-    await pay('1007', 60_000);
+    // (one already made by an earlier run is returned, not paid again)
+    for (const [label, n, amount, notes] of PAYMENTS.slice(alreadyPaid)) {
+      const { receipt } = await call<{ receipt: { id: string } }>('POST', '/payments', { idempotencyKey: sampleKey(ay.id, label), studentId: byNumber(n).id, amount, notes });
+      if (label === 'wrong' && (await prisma.payment.findUniqueOrThrow({ where: { id: receipt.id } })).status !== 'voided') {
+        await call('POST', `/payments/${receipt.id}/void`, { reason: 'Posted to the wrong student; the payment was from Carlo Bautista.' });
+      }
+    }
+    // each request is made whole or, when an earlier run made it, left alone
+    const made = new Set((await prisma.fundRequest.findMany({ where: { academicYearId: ay.id }, select: { purpose: true } })).map((r) => r.purpose));
 
     const file = (fundName: string, amount: number, purpose: string, days: number, letter: string[]) =>
       upload('Request letter.pdf', 'Request for Funds', [purpose, ...letter]).then((doc) =>
@@ -127,36 +167,44 @@ async function main() {
     });
 
     // 1. cleared: approved, liquidated with change, and the change returned
-    const assembly = await file('Student Fee', 150_000, 'Snacks and water for the general assembly', 0, ['Attendees: about 120 students', 'Venue: CICS Function Hall']);
-    await call('POST', `/fund-requests/${assembly.id}/approve`);
-    await call('POST', `/fund-requests/${assembly.id}/liquidations`, {
-      receipts: [
-        await receipt('Snacks', 'Mang Inasal Catering', '004512', [['Packed snacks', 120, 1_100]]),
-        await receipt('Drinking water', 'Aqua Haus Refilling Station', '118230', [['5-gallon water', 6, 1_000], ['Paper cups (pack of 50)', 3, 2_000]]),
-      ],
-      remarks: 'The change of PHP 60.00 was returned to the treasurer.',
-    });
-    await call('POST', `/fund-requests/${assembly.id}/liquidations/${await latestLiquidation(assembly.id)}/approve`, {});
-    await call('POST', `/fund-requests/${assembly.id}/settle`, { note: 'Change of PHP 60.00 received.' });
+    if (!made.has(PURPOSES.assembly)) {
+      const r = await file('Student Fee', 150_000, PURPOSES.assembly, 0, ['Attendees: about 120 students', 'Venue: CICS Function Hall']);
+      await call('POST', `/fund-requests/${r.id}/approve`);
+      await call('POST', `/fund-requests/${r.id}/liquidations`, {
+        receipts: [
+          await receipt('Snacks', 'Mang Inasal Catering', '004512', [['Packed snacks', 120, 1_100]]),
+          await receipt('Drinking water', 'Aqua Haus Refilling Station', '118230', [['5-gallon water', 6, 1_000], ['Paper cups (pack of 50)', 3, 2_000]]),
+        ],
+        remarks: 'The change of PHP 60.00 was returned to the treasurer.',
+      });
+      await call('POST', `/fund-requests/${r.id}/liquidations/${await latestLiquidation(r.id)}/approve`, {});
+      await call('POST', `/fund-requests/${r.id}/settle`, { note: 'Change of PHP 60.00 received.' });
+    }
 
     // 2. spent more than approved: the fund reimburses the requestor (left for the treasurer to pay)
-    const palaro = await file('Palaro', 60_000, 'Tarpaulin and banners for the Palaro', 0, ['One 4 x 8 ft tarpaulin and two banners']);
-    await call('POST', `/fund-requests/${palaro.id}/approve`);
-    await call('POST', `/fund-requests/${palaro.id}/liquidations`, {
-      receipts: [await receipt('Printing', 'PrintHub Zamboanga', '20931', [['Tarpaulin 4 x 8 ft', 1, 48_000], ['Banner 2 x 6 ft', 2, 8_500]])],
-    });
-    await call('POST', `/fund-requests/${palaro.id}/liquidations/${await latestLiquidation(palaro.id)}/approve`, { overAmount: 'reimburse' });
+    if (!made.has(PURPOSES.palaro)) {
+      const r = await file('Palaro', 60_000, PURPOSES.palaro, 0, ['One 4 x 8 ft tarpaulin and two banners']);
+      await call('POST', `/fund-requests/${r.id}/approve`);
+      await call('POST', `/fund-requests/${r.id}/liquidations`, {
+        receipts: [await receipt('Printing', 'PrintHub Zamboanga', '20931', [['Tarpaulin 4 x 8 ft', 1, 48_000], ['Banner 2 x 6 ft', 2, 8_500]])],
+      });
+      await call('POST', `/fund-requests/${r.id}/liquidations/${await latestLiquidation(r.id)}/approve`, { overAmount: 'reimburse' });
+    }
 
     // 3. approved, waiting for its receipts
-    const books = await file('Books', 100_000, 'Down payment for the yearbook print run', 7, ['Printer: ZC Press', 'Balance due on delivery']);
-    await call('POST', `/fund-requests/${books.id}/approve`);
+    if (!made.has(PURPOSES.books)) {
+      const r = await file('Books', 100_000, PURPOSES.books, 7, ['Printer: ZC Press', 'Balance due on delivery']);
+      await call('POST', `/fund-requests/${r.id}/approve`);
+    }
 
     // 4. still waiting for approval
-    await file('Student Fee', 80_000, 'Decorations for the Christmas party', 10, ['Lights, garlands and table covers']);
+    if (!made.has(PURPOSES.party)) await file('Student Fee', 80_000, PURPOSES.party, 10, ['Lights, garlands and table covers']);
 
     // 5. rejected
-    const jackets = await file('Student Fee', 200_000, 'Jackets for the officers', 14, ['15 pieces, with the CICS logo']);
-    await call('POST', `/fund-requests/${jackets.id}/reject`, { comment: 'Not covered by the Student Fee. Please use personal funds.' });
+    if (!made.has(PURPOSES.jackets)) {
+      const r = await file('Student Fee', 200_000, PURPOSES.jackets, 14, ['15 pieces, with the CICS logo']);
+      await call('POST', `/fund-requests/${r.id}/reject`, { comment: 'Not covered by the Student Fee. Please use personal funds.' });
+    }
 
     console.info(`Sample transactions added to AY ${ay.label}: 12 payments (1 voided) and 5 fund requests.`);
   } finally {

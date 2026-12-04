@@ -23,6 +23,8 @@ const EnvSchema = z.object({
   SMTP_PASS: z.string().optional(),
   MAIL_FROM: z.string().default('Fund Tracker <no-reply@localhost>'),
   UPLOAD_DIR: z.string().default('./storage'),
+  /** How long one database transaction may take, in ms; unset keeps Prisma's 5 s. For scripts run far from the database. */
+  DB_TRANSACTION_TIMEOUT_MS: z.coerce.number().int().positive().optional(),
   /** Set when a Vercel Blob store is connected: uploads then go there instead of UPLOAD_DIR. */
   BLOB_READ_WRITE_TOKEN: z.string().optional(),
   BLOB_STORE_ID: z.string().optional(),

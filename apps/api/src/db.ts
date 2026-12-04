@@ -1,6 +1,8 @@
 import { Prisma, PrismaClient } from '@prisma/client';
+import { config } from './config';
 
-export const prisma = new PrismaClient();
+const timeout = config.DB_TRANSACTION_TIMEOUT_MS;
+export const prisma = new PrismaClient(timeout ? { transactionOptions: { timeout, maxWait: timeout } } : undefined);
 
 /** Models whose rows belong to exactly one academic year. */
 export const AY_SCOPED_MODELS: ReadonlySet<Prisma.ModelName> = new Set<Prisma.ModelName>([
