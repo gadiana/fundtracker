@@ -81,4 +81,6 @@ The web app is served as static files and the API runs as a Vercel Function (`ap
 3. Under **Settings → Environment Variables**, add `JWT_SECRET` (a random value of at least 32 characters), `CRON_SECRET` (any random value) and, for email, the `SMTP_` settings and `MAIL_FROM`.
 4. Deploy. Each deployment applies the database migrations first. Open the site and sign up: the first account becomes the adviser.
 
+To add the sample data (as `npm run db:seed` does locally), set `SEED_SAMPLE_DATA` to `true` and redeploy; remove it afterwards. It is safe to run more than once.
+
 On Vercel, `WEB_URL` defaults to the project's production address and `TRUST_PROXY` is on. Uploads go from the browser straight to the Blob store (Vercel limits requests to 4.5 MB) and the API then checks and records them. Failed emails are retried after requests, and once a day by a scheduled call.
