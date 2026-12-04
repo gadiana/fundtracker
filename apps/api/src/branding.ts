@@ -15,7 +15,7 @@ export const BRANDING = {
   programName: '',
   programAbbr: '',
   /** file name in apps/api/branding/ of the organization's logo (header, reports, receipts); '' for none */
-  logo: '',
+  logo: 'cics-logo.png',
   /** file name in apps/api/branding/ of a different logo for receipts; '' to use the organization's logo */
   receiptLogo: '',
 };
