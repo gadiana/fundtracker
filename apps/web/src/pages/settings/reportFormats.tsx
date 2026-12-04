@@ -102,7 +102,8 @@ function FormatEditor({
         )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      {/* one shrinkable column on small screens: the preview's full-size page must not widen it */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-6">
           <Field label="Paper size" htmlFor="format-paper">
             <Select id="format-paper" value={f.paperSize} disabled={readOnly} onChange={(e) => update({ paperSize: e.target.value as ReportFormat['paperSize'] })}>
@@ -278,7 +279,7 @@ function FormatEditor({
           </Group>
         </div>
 
-        <div className="lg:sticky lg:top-20 lg:self-start">
+        <div className="min-w-0 lg:sticky lg:top-20 lg:self-start">
           <div className="mb-2 flex items-center justify-between">
             <p className="text-sm font-medium text-slate-700">Preview</p>
             <Button variant="ghost" size="sm" onClick={() => setLarge(true)}>
