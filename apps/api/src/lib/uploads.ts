@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 import multer from 'multer';
 import type { Prisma, StoredFile } from '@prisma/client';
@@ -77,13 +78,22 @@ interface SaveOptions {
 
 type FileClient = Pick<Prisma.TransactionClient, 'storedFile'>;
 
-/** Checks the real file type, writes it under a random name and records it. */
-export async function saveUpload(db: FileClient, { academicYearId, file, allowedMimes, actor }: SaveOptions): Promise<StoredFile> {
-  const kind = sniffFileKind(file.buffer);
+function checkKind(buffer: Buffer, allowedMimes: readonly string[]) {
+  const kind = sniffFileKind(buffer);
   if (!kind || !allowedMimes.includes(kind.mime)) {
     throw badRequest('FILE_TYPE', `That file type isn't allowed. Allowed: ${labelsFor(allowedMimes)}.`);
   }
-  const key = `${academicYearId}/${new Date().getUTCFullYear()}/${randomUUID()}.${kind.ext}`;
+  return kind;
+}
+
+/** Where a new upload of the AY goes: a random name, so names never collide or leak. */
+export const newUploadKey = (academicYearId: string, ext?: string) =>
+  `${academicYearId}/${new Date().getUTCFullYear()}/${randomUUID()}${ext ? `.${ext}` : ''}`;
+
+/** Checks the real file type, writes it under a random name and records it. */
+export async function saveUpload(db: FileClient, { academicYearId, file, allowedMimes, actor }: SaveOptions): Promise<StoredFile> {
+  const kind = checkKind(file.buffer, allowedMimes);
+  const key = newUploadKey(academicYearId, kind.ext);
   await storage.put(key, file.buffer);
   return db.storedFile.create({
     data: {
@@ -100,16 +110,65 @@ export async function saveUpload(db: FileClient, { academicYearId, file, allowed
   });
 }
 
+interface DirectUpload {
+  academicYearId: string;
+  key: string;
+  name: string;
+  maxBytes: number;
+  allowedMimes: readonly string[];
+  actor: Actor;
+}
+
+/**
+ * Records a file the browser uploaded straight to storage, with the same checks as an upload
+ * through the API. A file that fails them is deleted again.
+ */
+export async function finishDirectUpload(db: FileClient, { academicYearId, key, name, maxBytes, allowedMimes, actor }: DirectUpload): Promise<StoredFile> {
+  const already = await db.storedFile.findFirst({ where: { storageKey: key, storageDriver: storage.driver } });
+  if (already) {
+    if (already.academicYearId !== academicYearId || already.uploadedById !== actor.id) throw badRequest('UPLOAD_ERROR', 'The upload could not be read.');
+    return already;
+  }
+  let data: Buffer;
+  try {
+    data = await storage.get(key);
+  } catch {
+    throw badRequest('NO_FILE', 'The upload did not arrive. Please try again.');
+  }
+  try {
+    if (data.length > maxBytes) throw new HttpError(413, 'FILE_TOO_LARGE', `The file is too large. The limit is ${(maxBytes / 1024 / 1024).toFixed(1)} MB.`);
+    if (data.length === 0) throw badRequest('NO_FILE', 'Choose a file to upload.');
+    const kind = checkKind(data, allowedMimes);
+    return await db.storedFile.create({
+      data: {
+        academicYearId,
+        storageDriver: storage.driver,
+        storageKey: key,
+        originalName: displayName(name),
+        mimeType: kind.mime,
+        sizeBytes: data.length,
+        sha256: sha256(data),
+        uploadedById: actor.id,
+        uploadedByName: actor.name,
+      },
+    });
+  } catch (err) {
+    await storage.discard?.(key).catch(() => undefined);
+    throw err;
+  }
+}
+
 /** Sends a stored file with headers that stop browsers from running anything in it. */
 export async function sendStoredFile(res: Response, file: StoredFile, { publicCache = false } = {}) {
-  const data = await storage.get(file.storageKey);
+  // streamed, so a large file never sits in memory (and stays under hosts' response caps)
+  const body = await storage.open(file.storageKey);
   res.set({
     'Content-Type': file.mimeType,
-    'Content-Length': String(data.length),
+    'Content-Length': String(file.sizeBytes),
     'Content-Disposition': `inline; filename="${file.originalName.replace(/"/g, '')}"`,
     'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     'Cache-Control': publicCache ? 'public, max-age=300' : 'private, max-age=300',
     'Cross-Origin-Resource-Policy': 'same-origin',
   });
-  res.end(data);
+  await pipeline(body, res);
 }

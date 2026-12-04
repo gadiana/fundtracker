@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { FileText, ImageIcon, Paperclip, X } from 'lucide-react';
-import { describeError, uploadFile } from '../lib/api';
+import { describeError, uploadAttachment } from '../lib/api';
 import { formatBytes } from '../lib/format';
 import type { AttachedFile } from '../lib/types';
 import { Alert, Spinner } from './ui';
@@ -46,7 +46,7 @@ export function FileUploader({
     // images and PDFs alike, in the order they were picked
     for (const file of accepted) {
       try {
-        const uploaded = await uploadFile<AttachedFile>('/uploads', file);
+        const uploaded = await uploadAttachment<AttachedFile>(file);
         current.current = [...current.current, uploaded];
         onChange(current.current);
       } catch (err) {

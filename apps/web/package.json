@@ -10,8 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.62.8",
     "@sft/shared": "*",
+    "@tanstack/react-query": "^5.62.8",
+    "@vercel/blob": "^2.9.0",
     "html-to-image": "^1.11.13",
     "html5-qrcode": "^2.3.8",
     "jspdf": "4.2.1",

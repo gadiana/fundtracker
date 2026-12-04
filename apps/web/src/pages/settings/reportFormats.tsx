@@ -12,7 +12,7 @@ import {
   type ReportLogo,
 } from '@sft/shared';
 import { Alert, Button, Checkbox, Field, Input, Select, cx } from '../../components/ui';
-import { describeError, uploadFile } from '../../lib/api';
+import { describeError, uploadAttachment } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import type { Settings } from '../../lib/types';
 import { ReportView } from '../reports/ReportPrintPage';
@@ -394,7 +394,7 @@ function LogoList({
     }
     setBusy(true);
     try {
-      const uploaded = await uploadFile<{ id: string }>('/uploads', file);
+      const uploaded = await uploadAttachment<{ id: string }>(file);
       onUploaded(uploaded.id, URL.createObjectURL(file));
       onChange([...logos, uploaded.id]);
     } catch (err) {
