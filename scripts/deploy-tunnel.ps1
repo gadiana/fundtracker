@@ -27,6 +27,13 @@
 
 .EXAMPLE
   .\scripts\deploy-tunnel.ps1                 # deploy or update, and run
+  When the app is online, the script shows its link, copies it to the clipboard and saves it in
+  link.txt in the data folder.
+
+.EXAMPLE
+  .\scripts\deploy-tunnel.ps1                 # deploy or update, and run
+.EXAMPLE
+  .\scripts\deploy-tunnel.ps1 -Link           # show the link again, and whether it works
 .EXAMPLE
   .\scripts\deploy-tunnel.ps1 -Stop           # close the tunnel and stop the app
 #>
@@ -43,16 +50,26 @@ param(
   [switch]$QuickTunnel,
   # deploy what is here, without git pull
   [switch]$NoPull,
+  # only show the page's link and whether the app and the tunnel are running
+  [switch]$Link,
   [switch]$Stop
 )
 
 $ErrorActionPreference = 'Stop'
-$App = Split-Path -Parent $PSScriptRoot
+# a failure is shown as its message alone, without PowerShell's script position
+trap {
+  Write-Host ''
+  Write-Host $_.Exception.Message -ForegroundColor Red
+  Write-Host ''
+  exit 1
+}
+$App =Split-Path -Parent $PSScriptRoot
 $EnvFile = Join-Path $App 'apps\api\.env'
 $TunnelLog = Join-Path $DataDir 'tunnel.log'
 $TunnelPid = Join-Path $DataDir 'tunnel.pid'
 $NamedFile = Join-Path $DataDir 'named-tunnel.json'
 $LockHash = Join-Path $DataDir 'installed-packages.sha256'
+$LinkFile = Join-Path $DataDir 'link.txt'
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 
 function Say([string]$text, [string]$color = 'Cyan') { Write-Host "==> $text" -ForegroundColor $color }
@@ -112,6 +129,48 @@ function Protect-File([string]$path) {
   icacls $path /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
 }
 
+# the port the settings already use, unless -Port says otherwise
+if (-not $PSBoundParameters.ContainsKey('Port')) {
+  $saved = Read-EnvFile | Where-Object { $_ -match '^API_PORT="?(\d+)"?' } | Select-Object -First 1
+  if ($saved -and $saved -match '^API_PORT="?(\d+)"?') { $Port = [int]$Matches[1] }
+}
+
+function Test-Health([string]$base) {
+  try { return (Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 10).ok -eq $true } catch { return $false }
+}
+
+# the link in a frame, so it stands out among the messages
+function Show-Link([string]$address) {
+  $text = "  Open the Fund Tracker:  $address  "
+  $line = '+' + ('-' * $text.Length) + '+'
+  Write-Host ''
+  Write-Host "  $line" -ForegroundColor Green
+  Write-Host "  |$text|" -ForegroundColor Green
+  Write-Host "  $line" -ForegroundColor Green
+  Write-Host ''
+}
+
+# ----------------------------- link -----------------------------
+
+if ($Link) {
+  if (-not (Test-Path $LinkFile)) { Say 'No link yet: run this script without -Link to deploy first.' 'Yellow'; return }
+  $address = (Get-Content $LinkFile -Raw).Trim()
+  Show-Link $address
+  try { Set-Clipboard -Value $address; Write-Host '  Copied to the clipboard.' } catch { }
+  $appUp = Test-Health "http://localhost:$Port"
+  $tunnelUp = [bool](Get-TunnelProcess)
+  if ($appUp -and $tunnelUp -and (Test-Health $address)) {
+    Write-Host '  It works: the app and the tunnel are running.' -ForegroundColor Green
+  } else {
+    if (-not $appUp) { Write-Host '  The app is not running.' -ForegroundColor Yellow }
+    if (-not $tunnelUp) { Write-Host '  The tunnel is not running; a new quick tunnel gets a different link.' -ForegroundColor Yellow }
+    if ($appUp -and $tunnelUp) { Write-Host '  The link does not answer yet; try again in a minute.' -ForegroundColor Yellow }
+    Write-Host '  Run this script without -Link to start them.'
+  }
+  Write-Host ''
+  return
+}
+
 # ----------------------------- stop -----------------------------
 
 if ($Stop) {
@@ -131,6 +190,16 @@ if ($Stop) {
 
 if (-not (Test-Path (Join-Path $App 'apps\api\prisma\schema.prisma'))) {
   throw "Run this script from the Fund Tracker repository (scripts\deploy-tunnel.ps1). $App is not one."
+}
+
+# a copy used for development keeps its own settings: deploy from a separate copy instead
+if ((Test-Path $EnvFile) -and -not ((Read-EnvFile) -match '^NODE_ENV="?production"?')) {
+  throw @"
+$App is set up for development (apps\api\.env does not say NODE_ENV="production"), so this script leaves it alone.
+Deploy from a separate copy, for example:
+    git clone https://github.com/gadiana/fundtracker.git C:\FundTracker
+    C:\FundTracker\scripts\deploy-tunnel.cmd
+"@
 }
 
 $node = Get-Command node -ErrorAction SilentlyContinue
@@ -174,7 +243,16 @@ if (Test-Path $NamedFile) { $named = Get-Content $NamedFile -Raw | ConvertFrom-J
 Set-Location $App
 
 if (-not $NoPull -and (Test-Path (Join-Path $App '.git'))) {
-  Run 'Getting the latest code' { git pull --ff-only }
+  # (Windows PowerShell treats a program's error output as a failure while errors stop the script)
+  $ErrorActionPreference = 'Continue'
+  git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null | Out-Null
+  $tracked = $LASTEXITCODE -eq 0
+  $ErrorActionPreference = 'Stop'
+  if ($tracked) {
+    Run 'Getting the latest code' { git pull --ff-only }
+  } else {
+    Say "This branch follows no branch on GitHub, so there is nothing to pull; deploying the code as it is." 'Yellow'
+  }
 }
 
 if (-not (Test-Path $EnvFile)) {
@@ -214,10 +292,8 @@ if (-not (Test-Path $EnvFile)) {
   )
   [IO.File]::WriteAllLines($EnvFile, [string[]]$lines, $Utf8)
   Protect-File $EnvFile
-} else {
-  $current = Read-EnvFile
-  if (-not ($current -match '^NODE_ENV="?production"?')) { Say 'apps\api\.env does not say NODE_ENV="production"; the app runs in development mode.' 'Yellow' }
-  if (($current -match "^API_PORT=") -and -not ($current -match "^API_PORT=`"?$Port`"?$")) { Set-EnvValue 'API_PORT' "$Port" }
+} elseif ($PSBoundParameters.ContainsKey('Port')) {
+  Set-EnvValue 'API_PORT' "$Port"
 }
 
 # ----------------------------- install, database, build -----------------------------
@@ -265,21 +341,38 @@ if ($named) {
     Say 'The tunnel is already running; keeping its address.'
   } else {
     if ($tunnel) { Stop-Process -Id $tunnel.Id }
-    Say 'Starting a quick tunnel'
-    Remove-Item $TunnelLog -ErrorAction SilentlyContinue
-    $tunnel = Start-Process -FilePath $cloudflared -ArgumentList 'tunnel', '--no-autoupdate', '--url', "http://localhost:$Port" -RedirectStandardError $TunnelLog -PassThru -WindowStyle Hidden
-    Set-Content -Path $TunnelPid -Value $tunnel.Id
-    for ($i = 0; $i -lt 60 -and -not $url; $i++) {
-      Start-Sleep -Seconds 1
-      $url = Get-QuickTunnelUrl
-    }
-    if (-not $url) {
+    # Cloudflare sometimes refuses new quick tunnels for a while (status 429): wait and ask again
+    $tries = 4
+    for ($try = 1; $try -le $tries -and -not $url; $try++) {
+      Say 'Starting a quick tunnel'
+      Remove-Item $TunnelLog -ErrorAction SilentlyContinue
+      $tunnel = Start-Process -FilePath $cloudflared -ArgumentList 'tunnel', '--no-autoupdate', '--url', "http://localhost:$Port" -RedirectStandardError $TunnelLog -PassThru -WindowStyle Hidden
+      Set-Content -Path $TunnelPid -Value $tunnel.Id
+      for ($i = 0; $i -lt 60 -and -not $url -and -not $tunnel.HasExited; $i++) {
+        Start-Sleep -Seconds 1
+        $url = Get-QuickTunnelUrl
+      }
+      if ($url) { break }
       Stop-Process -Id $tunnel.Id -ErrorAction SilentlyContinue
       Remove-Item $TunnelPid -ErrorAction SilentlyContinue
-      throw "No tunnel address after 60 seconds. Check the internet connection and $TunnelLog"
+      $refused = Select-String -Path $TunnelLog -Pattern 'status 429' -Quiet -ErrorAction SilentlyContinue
+      if (-not $refused) {
+        $last = Get-Content $TunnelLog -Tail 1 -ErrorAction SilentlyContinue
+        throw "The tunnel did not start: $last`nCheck the internet connection; the full log is $TunnelLog"
+      }
+      if ($try -lt $tries) {
+        Say "Cloudflare is limiting new quick tunnels right now; trying again in a minute ($try of $($tries - 1))." 'Yellow'
+        Start-Sleep -Seconds 60
+      }
+    }
+    if (-not $url) {
+      throw 'Cloudflare is still limiting new quick tunnels. Wait 15 minutes and run this again, or use a named tunnel (-TunnelToken and -PublicUrl) for a fixed address that this does not affect.'
     }
   }
 }
+
+# the page's link, for -Link and for whoever needs it later
+Set-Content -Path $LinkFile -Value $url
 
 # links in emails and QR codes use this address
 Set-EnvValue 'WEB_URL' $url
@@ -288,11 +381,8 @@ Set-EnvValue 'WEB_URL' $url
 
 Say 'Starting the app'
 # node itself rather than npm start, so Ctrl+C stops it without a "Terminate batch job?" question
-$appProcess = Start-Process -FilePath $node.Source -ArgumentList 'dist/index.js' -WorkingDirectory (Join-Path $App 'appsapi') -NoNewWindow -PassThru
+$appProcess = Start-Process -FilePath $node.Source -ArgumentList 'dist/index.js' -WorkingDirectory (Join-Path $App 'apps\api') -NoNewWindow -PassThru
 
-function Test-Health([string]$base) {
-  try { return (Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 10).ok -eq $true } catch { return $false }
-}
 $ready = $false
 for ($i = 0; $i -lt 60 -and -not $ready -and -not $appProcess.HasExited; $i++) {
   Start-Sleep -Seconds 1
@@ -307,12 +397,14 @@ for ($i = 0; $i -lt 12 -and -not $online; $i++) {
   if (-not $online) { Start-Sleep -Seconds 5 }
 }
 
-Write-Host ''
-if ($online) {
-  Write-Host "  The Fund Tracker is online:  $url" -ForegroundColor Green
-} else {
-  Write-Host "  The app runs, but $url does not answer yet. Try it in a minute; if it still fails, see $TunnelLog" -ForegroundColor Yellow
+$copied = $false
+try { Set-Clipboard -Value $url; $copied = $true } catch { }
+Show-Link $url
+if (-not $online) {
+  Write-Host "  The app runs, but the link does not answer yet. Try it in a minute; if it still fails, see $TunnelLog" -ForegroundColor Yellow
 }
+if ($copied) { Write-Host '  The link is copied: paste it in a browser or a message.' }
+Write-Host "  It is also saved in $LinkFile; .\scripts\deploy-tunnel.cmd -Link shows it again."
 Write-Host '  The first account to sign up becomes the adviser.'
 Write-Host '  Keep this window open. Ctrl+C stops the app (the tunnel and its address stay for the next run).'
 Write-Host ''
