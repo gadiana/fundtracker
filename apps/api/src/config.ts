@@ -23,6 +23,11 @@ const EnvSchema = z.object({
   SMTP_PASS: z.string().optional(),
   MAIL_FROM: z.string().default('Fund Tracker <no-reply@localhost>'),
   UPLOAD_DIR: z.string().default('./storage'),
+  /** Set when a Vercel Blob store is connected: uploads then go there instead of UPLOAD_DIR. */
+  BLOB_READ_WRITE_TOKEN: z.string().optional(),
+  BLOB_STORE_ID: z.string().optional(),
+  /** Vercel sends it with its scheduled calls (the daily email retry). */
+  CRON_SECRET: z.string().optional(),
   /** Production: the API also serves the built web app (apps/web/dist), so one process is enough. */
   SERVE_WEB: bool,
   WEB_DIST: z.string().default('../web/dist'),
@@ -33,7 +38,15 @@ const EnvSchema = z.object({
     .transform((v) => (v === undefined ? undefined : v === 'true' || v === '1')),
 });
 
-const parsed = EnvSchema.safeParse(process.env);
+// On Vercel the site address and the proxy in front are known, so they needn't be set by hand.
+const onVercel = !!process.env.VERCEL;
+const vercelUrl = process.env.VERCEL_ENV === 'production' ? process.env.VERCEL_PROJECT_PRODUCTION_URL : process.env.VERCEL_URL;
+const parsed = EnvSchema.safeParse({
+  ...process.env,
+  ...(onVercel && !process.env.NODE_ENV ? { NODE_ENV: 'production' } : {}),
+  ...(onVercel && !process.env.WEB_URL && vercelUrl ? { WEB_URL: `https://${vercelUrl}` } : {}),
+  ...(onVercel && !process.env.TRUST_PROXY ? { TRUST_PROXY: 'true' } : {}),
+});
 if (!parsed.success) {
   console.error('Invalid environment configuration:', z.flattenError(parsed.error).fieldErrors);
   process.exit(1);
@@ -42,6 +55,7 @@ if (!parsed.success) {
 export const config = parsed.data;
 export const isProd = config.NODE_ENV === 'production';
 export const isTest = config.NODE_ENV === 'test';
+export const isVercel = onVercel;
 export const cookieSecure = config.COOKIE_SECURE ?? isProd;
 
 /** Settings that work but are risky in production; printed when the server starts. */

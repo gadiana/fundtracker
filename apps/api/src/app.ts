@@ -4,7 +4,9 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { config, isProd } from './config';
+import { safeEqual } from './lib/crypto';
 import { apiNotFound, errorHandler } from './lib/http';
+import { retryDueEmails } from './lib/mailer';
 import { csrfProtection, issueCsrfToken } from './middleware/csrf';
 import { apiLimiter } from './middleware/rate-limit';
 import { auditRouter } from './modules/audit/routes';
@@ -70,6 +72,14 @@ export function createApp() {
   app.use('/api', apiLimiter);
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+  // Vercel's daily scheduled call: retries emails that are due (the server's timer does this elsewhere)
+  app.get('/api/cron/mail', async (req, res) => {
+    if (!config.CRON_SECRET || !safeEqual(req.get('authorization') ?? '', `Bearer ${config.CRON_SECRET}`)) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found.' } });
+      return;
+    }
+    res.json(await retryDueEmails());
   });
   app.get('/api/auth/csrf', issueCsrfToken);
   app.use('/api', csrfProtection);

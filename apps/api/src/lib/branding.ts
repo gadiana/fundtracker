@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { LOGO_MIME_TYPES } from '@sft/shared';
 import { BRANDING } from '../branding';
@@ -12,7 +12,9 @@ const SYSTEM = { id: null, name: 'System (branding)' };
 /** A logo image from apps/api/branding/, or null when none is set. */
 function readLogo(fileName: string) {
   if (!fileName) return null;
-  const buffer = readFileSync(resolve(process.cwd(), 'branding', basename(fileName)));
+  // the API folder when run there; the repository root on Vercel
+  const dir = [resolve(process.cwd(), 'branding'), resolve(process.cwd(), 'apps/api/branding')].find((d) => existsSync(d)) ?? resolve(process.cwd(), 'branding');
+  const buffer = readFileSync(resolve(dir, basename(fileName)));
   return { buffer, name: basename(fileName), hash: sha256(buffer) };
 }
 

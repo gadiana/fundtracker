@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // index: the standalone server; vercel: the same API as a Vercel Function
+  entry: ['src/index.ts', 'src/vercel.ts'],
   format: ['esm'],
   target: 'node22',
   outDir: 'dist',
