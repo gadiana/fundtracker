@@ -41,6 +41,11 @@ async function fileRequest(client: Client, amount: number, extra: Record<string,
   });
 }
 
+/** The treasurer (here the adviser) hands over the approved cash advance. */
+async function release(id: string, by: Client = adviser) {
+  expectStatus(await by.post(`/fund-requests/${id}/release`, { method: 'cash' }), 200);
+}
+
 const balanceOf = async (id: string) => {
   const [b] = await prisma.$queryRaw<{ balance: bigint; committed: bigint; available: bigint }[]>`SELECT balance, committed, available FROM v_fund_balances WHERE fund_id = ${id}::uuid`;
   return { balance: Number(b!.balance), committed: Number(b!.committed), available: Number(b!.available) };
@@ -115,7 +120,8 @@ describe('approving requests', () => {
     expect(await balanceOf(fundId)).toEqual({ balance: 100_000, committed: 30_000, available: 70_000 });
     const detail = expectStatus(await president.get(`/fund-requests/${r.id}`), 200).body;
     expect(detail.request).toMatchObject({ status: 'approved', approvedByName: 'Maria Santos' });
-    expect(detail.viewer.canSubmitReceipt).toBe(true);
+    // the requestor liquidates only once the treasurer has released the cash
+    expect(detail.viewer).toMatchObject({ canSubmitReceipt: false, canRelease: false });
     expect(sentMail.some((m) => m.to === 'president@test.ph' && m.subject.includes('approved'))).toBe(true);
   });
 
@@ -168,6 +174,7 @@ describe('approving requests', () => {
     expect(before.viewer).toMatchObject({ canDecide: true, noApprovers: false });
     expect(before.approvals.request).toEqual([{ name: 'Maria Santos', designation: 'Adviser', decision: null, isRequestor: true }]);
     expect(expectStatus(await adviser.post(`/fund-requests/${r.id}/approve`), 200).body.final).toBe(true);
+    await release(r.id);
 
     expectStatus(await adviser.post(`/fund-requests/${r.id}/liquidations`, oneReceipt(18_000, [await upload(adviser)])), 201);
     const lid = (await prisma.liquidationReceipt.findFirstOrThrow({ where: { fundRequestId: r.id } })).id;
@@ -224,6 +231,7 @@ describe('liquidation receipts', () => {
   async function approved(amount: number) {
     const r = expectStatus(await fileRequest(president, amount), 201).body;
     expectStatus(await adviser.post(`/fund-requests/${r.id}/approve`), 200);
+    await release(r.id);
     return r.id as string;
   }
 
@@ -535,6 +543,8 @@ describe('the to-approve count', () => {
     expect(await counts(auditor)).toBe(0); // not an approver
 
     expectStatus(await adviser.post(`/fund-requests/${a.id}/approve`), 200);
+    expect(await counts(adviser)).toBe(2); // the cash is waiting to be released
+    await release(a.id);
     expect(await counts(adviser)).toBe(1);
     expectStatus(await president.post(`/fund-requests/${a.id}/liquidations`, oneReceipt(900, [await upload(president)])), 201);
     expect(await counts(adviser)).toBe(2); // the receipt is waiting now
@@ -547,7 +557,9 @@ describe('the to-approve count', () => {
     expect(await counts(president)).toMatchObject({ requests: 0, liquidations: 0, toLiquidate: 0 });
 
     expectStatus(await adviser.post(`/fund-requests/${a.id}/approve`), 200);
-    expect(await counts(president)).toMatchObject({ toLiquidate: 1 }); // approved: the requestor liquidates it
+    expect(await counts(president)).toMatchObject({ toLiquidate: 0 }); // not until the cash is in hand
+    await release(a.id);
+    expect(await counts(president)).toMatchObject({ toLiquidate: 1 }); // released: the requestor liquidates it
     expectStatus(await president.post(`/fund-requests/${a.id}/liquidations`, oneReceipt(900, [await upload(president)])), 201);
     expect(await counts(president)).toMatchObject({ toLiquidate: 0 });
     expect(await counts(adviser)).toMatchObject({ toApprove: 2, requests: 1, liquidations: 1 });
@@ -564,6 +576,7 @@ describe('archiving', () => {
   async function cleared() {
     const r = expectStatus(await fileRequest(president, 1_000), 201).body;
     expectStatus(await adviser.post(`/fund-requests/${r.id}/approve`), 200);
+    await release(r.id);
     expectStatus(await president.post(`/fund-requests/${r.id}/liquidations`, oneReceipt(1_000, [await upload(president)])), 201);
     const lid = (await prisma.liquidationReceipt.findFirstOrThrow({ where: { fundRequestId: r.id } })).id;
     expectStatus(await adviser.post(`/fund-requests/${r.id}/liquidations/${lid}/approve`, {}), 200);
@@ -638,5 +651,101 @@ describe('privacy of requests and attachments', () => {
     await prisma.academicYear.update({ where: { id: ay.id }, data: { status: 'closed', isCurrent: true } });
     expect((await adviser.post(`/fund-requests/${r.id}/approve`)).body.error.code).toBe('AY_CLOSED');
     expectStatus(await adviser.get(`/fund-requests/${r.id}`), 200);
+  });
+});
+
+describe('releasing the cash advance', () => {
+  it('lets the treasurer release the cash, and only then the requestor liquidates it', async () => {
+    const r = expectStatus(await fileRequest(president, 30_000), 201).body;
+    expect(r.kind).toBe('cash_advance');
+    expectStatus(await adviser.post(`/fund-requests/${r.id}/approve`), 200);
+    expect(sentMail.at(-1)?.text).toContain('The treasurer will release the cash to you');
+
+    // approved, but the money isn't in the requestor's hands yet
+    const mine = expectStatus(await president.get(`/fund-requests/${r.id}`), 200).body;
+    expect(mine.viewer).toMatchObject({ canSubmitReceipt: false, canRelease: false });
+    expect((await president.post(`/fund-requests/${r.id}/liquidations`, oneReceipt(100, [await upload(president)]))).body.error.code).toBe('NOT_RELEASED');
+    expect((await president.post(`/fund-requests/${r.id}/release`, { method: 'cash' })).status).toBe(403);
+
+    // the treasurer sees it waiting under Liquidations, and releases it by GCash with the signed slip
+    expect(expectStatus(await collector.get(`/fund-requests/${r.id}`), 200).body.viewer.canRelease).toBe(true);
+    expect(expectStatus(await collector.get('/fund-requests/counts'), 200).body).toMatchObject({ toApprove: 1, liquidations: 1 });
+    const row = expectStatus(await collector.get('/fund-requests?scope=inbox&stage=liquidation'), 200).body.items[0];
+    expect(row).toMatchObject({ id: r.id, awaitingRelease: true, needsMyAction: true });
+    expect((await collector.post(`/fund-requests/${r.id}/release`, {})).status).toBe(400); // how it was given is required
+    const slip = await upload(collector);
+    expectStatus(await collector.post(`/fund-requests/${r.id}/release`, { method: 'gcash', reference: '1009 234 5678', note: 'Sent before the event', attachmentId: slip }), 200);
+    expect((await adviser.post(`/fund-requests/${r.id}/release`, { method: 'cash' })).body.error.code).toBe('NOTHING_TO_RELEASE');
+    // with nothing left to do on it, the treasurer no longer opens it
+    expect((await collector.get(`/fund-requests/${r.id}`)).status).toBe(404);
+
+    const detail = expectStatus(await president.get(`/fund-requests/${r.id}`), 200).body;
+    expect(detail.request.release).toMatchObject({ releasedByName: 'Carlo Reyes', method: 'gcash', reference: '1009 234 5678', note: 'Sent before the event' });
+    expect(detail.viewer).toMatchObject({ canSubmitReceipt: true, canRelease: false, canCancel: false });
+    // the slip opens for the requestor, who may also see the request
+    expect((await president.get(detail.request.release.file.url.replace('/api', ''))).status).toBe(200);
+    expect(await prisma.notification.findFirst({ where: { type: 'fund_request.released' } })).toMatchObject({ linkPath: `/liquidations/${r.id}` });
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityType: 'fund_request', entityId: r.id, action: 'update' } });
+    expect(audit.afterData).toMatchObject({ released: true, method: 'gcash', amount: 30_000, proof: true });
+
+    // the money is out: it can't be canceled any more, only liquidated
+    expect((await adviser.post(`/fund-requests/${r.id}/cancel`, { reason: 'Event moved' })).body.error.code).toBe('ALREADY_RELEASED');
+    expectStatus(await president.post(`/fund-requests/${r.id}/liquidations`, oneReceipt(28_000, [await upload(president)])), 201);
+    // nothing is deducted by the release itself, only by the approved receipt
+    expect(await balanceOf(fundId)).toEqual({ balance: 100_000, committed: 30_000, available: 70_000 });
+  });
+
+  it('doesn’t let the same photo prove two things', async () => {
+    const a = expectStatus(await fileRequest(president, 1_000), 201).body;
+    const b = expectStatus(await fileRequest(president, 1_000), 201).body;
+    expectStatus(await adviser.post(`/fund-requests/${a.id}/approve`), 200);
+    expectStatus(await adviser.post(`/fund-requests/${b.id}/approve`), 200);
+    const slip = await upload(adviser);
+    expectStatus(await adviser.post(`/fund-requests/${a.id}/release`, { method: 'cash', attachmentId: slip }), 200);
+    expect((await adviser.post(`/fund-requests/${b.id}/release`, { method: 'cash', attachmentId: slip })).body.error.code).toBe('ALREADY_ATTACHED');
+  });
+});
+
+describe('reimbursement requests (paid first by the requestor)', () => {
+  it('allows past dates only for reimbursements, up to 180 days back', async () => {
+    const past = { useAt: `${manilaDate(-3)}T12:00:00+08:00` };
+    expect((await fileRequest(president, 1_000, past)).body.error.code).toBe('DATE_IN_PAST');
+    expect(expectStatus(await fileRequest(president, 1_000, { ...past, kind: 'reimbursement' }), 201).body.kind).toBe('reimbursement');
+    expect((await fileRequest(president, 1_000, { kind: 'reimbursement', useAt: `${manilaDate(-200)}T12:00:00+08:00` })).body.error.code).toBe('DATE_TOO_OLD');
+  });
+
+  it('needs no release, and pays the requestor back everything once the receipts are approved', async () => {
+    const r = expectStatus(await fileRequest(president, 10_000, { kind: 'reimbursement', useAt: `${manilaDate(-2)}T12:00:00+08:00` }), 201).body;
+    expectStatus(await adviser.post(`/fund-requests/${r.id}/approve`), 200);
+    expect(sentMail.at(-1)?.text).toContain('the treasurer pays you back');
+
+    const view = expectStatus(await president.get(`/fund-requests/${r.id}`), 200).body;
+    expect(view.viewer).toMatchObject({ canSubmitReceipt: true, canRelease: false });
+    expect((await adviser.post(`/fund-requests/${r.id}/release`, { method: 'cash' })).body.error.code).toBe('NOTHING_TO_RELEASE');
+    expect(expectStatus(await president.get('/fund-requests/counts'), 200).body.toLiquidate).toBe(1);
+
+    // spent less than approved: the fund pays back what was spent, there's no change to return
+    expectStatus(await president.post(`/fund-requests/${r.id}/liquidations`, oneReceipt(9_000, [await upload(president)])), 201);
+    const lid = (await prisma.liquidationReceipt.findFirstOrThrow({ where: { fundRequestId: r.id } })).id;
+    expectStatus(await adviser.post(`/fund-requests/${r.id}/liquidations/${lid}/approve`, {}), 200);
+    const due = expectStatus(await president.get(`/fund-requests/${r.id}`), 200).body.request;
+    expect(due.status).toBe('settlement_due');
+    expect(due.liquidations[0].settlement).toMatchObject({ kind: 'reimburse', amount: 9_000, settledAt: null });
+    expect(await balanceOf(fundId)).toEqual({ balance: 91_000, committed: 0, available: 91_000 });
+
+    // it waits on the treasurer's Reimbursements page, then is cleared
+    expect(expectStatus(await collector.get('/fund-requests/counts'), 200).body).toMatchObject({ reimbursements: 1 });
+    expectStatus(await collector.post(`/fund-requests/${r.id}/settle`, { note: 'Paid in cash' }), 200);
+    expect(expectStatus(await president.get(`/fund-requests/${r.id}`), 200).body.request.status).toBe('cleared');
+  });
+
+  it('can pay back only the approved amount when more was spent', async () => {
+    const r = expectStatus(await fileRequest(president, 10_000, { kind: 'reimbursement' }), 201).body;
+    expectStatus(await adviser.post(`/fund-requests/${r.id}/approve`), 200);
+    expectStatus(await president.post(`/fund-requests/${r.id}/liquidations`, oneReceipt(12_000, [await upload(president)])), 201);
+    const lid = (await prisma.liquidationReceipt.findFirstOrThrow({ where: { fundRequestId: r.id } })).id;
+    expectStatus(await adviser.post(`/fund-requests/${r.id}/liquidations/${lid}/approve`, { overAmount: 'absorb' }), 200);
+    const l = expectStatus(await president.get(`/fund-requests/${r.id}`), 200).body.request.liquidations[0];
+    expect(l).toMatchObject({ chargedAmount: 10_000, settlement: { kind: 'reimburse', amount: 10_000 } });
   });
 });

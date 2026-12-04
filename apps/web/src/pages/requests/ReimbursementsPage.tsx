@@ -9,7 +9,8 @@ import type { FundRequestRow } from '../../lib/types';
 import { RequestList, Tabs, useRequestCounts } from './RequestsPage';
 
 /**
- * Money the fund owes back: a requestor spent more than approved and the approver accepted it.
+ * Money the fund owes back: a requestor paid first (a reimbursement request), or spent more than
+ * the cash advance and the approver accepted it.
  * The adviser or treasurer pays them and marks it here; the requestor sees what is owed to them.
  */
 export function ReimbursementsPage() {
@@ -41,7 +42,7 @@ export function ReimbursementsPage() {
           scope === 'inbox'
             ? 'Requestors waiting to be paid back appear here.'
             : scope === 'mine'
-              ? 'When an approver accepts that you spent more than approved, what the fund owes you appears here.'
+              ? 'What the fund owes you appears here: a reimbursement request once its receipts are approved, or the excess when you spent more than the cash advance.'
               : 'Reimbursements owed and paid appear here.'
         }
         hint={(r) =>

@@ -1,20 +1,20 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, ArrowLeft, Check, ExternalLink, FileText, HandCoins, Lock, Paperclip, ReceiptText, X } from 'lucide-react';
-import type { LiquidationCreateInput } from '@sft/shared';
+import { Archive, ArchiveRestore, ArrowLeft, Banknote, Check, ExternalLink, FileText, HandCoins, Lock, Paperclip, ReceiptText, X } from 'lucide-react';
+import { FUND_REQUEST_KIND_LABELS, RELEASE_METHOD_LABELS, RELEASE_METHODS, type LiquidationCreateInput, type ReleaseMethod } from '@sft/shared';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FileUploader } from '../../components/FileUploader';
 import { LiquidationForm } from '../../components/LiquidationForm';
 import { useToast } from '../../components/Toast';
-import { Alert, Badge, Button, Card, RadioCards, Spinner, cx } from '../../components/ui';
+import { Alert, Badge, Button, Card, Field, Input, RadioCards, Select, Spinner, cx } from '../../components/ui';
 import { api, describeError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDate, formatDateTime, formatMoney } from '../../lib/format';
-import type { ApproverProgress, AttachedFile, FundRequestOptions, FundRequestView, Liquidation, Settlement } from '../../lib/types';
+import type { ApproverProgress, AttachedFile, CashRelease, FundRequestOptions, FundRequestView, Liquidation, Settlement } from '../../lib/types';
 import { REQUEST_STATUS_TONE } from './RequestsPage';
 
-type Action = 'approve' | 'reject' | 'cancel' | 'submitReceipt' | 'approveReceipt' | 'revision' | 'settle' | 'archive' | 'unarchive';
+type Action = 'approve' | 'reject' | 'cancel' | 'release' | 'submitReceipt' | 'approveReceipt' | 'revision' | 'settle' | 'archive' | 'unarchive';
 
 /** Approved requests and their receipts are handled on the Liquidations page. */
 const LIQUIDATION_STATUSES = ['approved', 'receipt_submitted', 'revision_requested', 'settlement_due', 'cleared'];
@@ -39,19 +39,30 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
   // when more was used than approved: does the fund reimburse the excess, or does the requestor absorb it?
   const [overChoice, setOverChoice] = useState<'' | 'reimburse' | 'absorb'>('');
   const [proof, setProof] = useState<AttachedFile[]>([]);
+  const [releaseMethod, setReleaseMethod] = useState<ReleaseMethod>('cash');
+  const [releaseRef, setReleaseRef] = useState('');
   const [params, setParams] = useSearchParams();
 
   // "Mark as reimbursed" on the Reimbursements page opens the settlement dialog right away
   const data = view.data;
+  // ...and "Release cash" on the Liquidations page opens the release dialog
   useEffect(() => {
-    if (!data || params.get('settle') !== '1') return;
+    if (!data || (params.get('settle') !== '1' && params.get('release') !== '1')) return;
     const last = data.request.liquidations.at(-1);
-    if (data.viewer.canSettle && last?.status === 'approved' && last.settlement) {
+    if (params.get('settle') === '1' && data.viewer.canSettle && last?.status === 'approved' && last.settlement) {
       setProof([]);
       setAction('settle');
     }
+    if (params.get('release') === '1' && data.viewer.canRelease) openRelease();
     setParams({}, { replace: true });
   }, [data, params, setParams]);
+
+  function openRelease() {
+    setProof([]);
+    setReleaseMethod('cash');
+    setReleaseRef('');
+    setAction('release');
+  }
 
   if (view.isLoading) {
     return (
@@ -77,6 +88,13 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
       }
       if (action === 'reject') await api(`${base}/reject`, { method: 'POST', body: { comment } });
       if (action === 'cancel') await api(`${base}/cancel`, { method: 'POST', body: { reason: comment } });
+      if (action === 'release') {
+        await api(`${base}/release`, {
+          method: 'POST',
+          body: { method: releaseMethod, reference: releaseRef.trim() || null, note: comment, attachmentId: proof[0]?.id ?? null },
+        });
+        toast(`Cash released to ${r.requestorName}. They can now liquidate it.`);
+      }
       if (action === 'submitReceipt' && liquidation) {
         await api(`${base}/liquidations`, { method: 'POST', body: liquidation.body });
         setLiquidation(null);
@@ -110,6 +128,8 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
   const over = latest ? latest.fundUsed > latest.approvedAmount : false;
   const under = latest ? latest.fundUsed < latest.approvedAmount : false;
   const settlement = latest?.status === 'approved' ? latest.settlement : null;
+  const reimbursement = r.kind === 'reimbursement';
+  const awaitingRelease = r.kind === 'cash_advance' && r.status === 'approved' && !r.release;
   const liquidationMode = mode === 'liquidation';
   const inLiquidation = LIQUIDATION_STATUSES.includes(r.status) || r.liquidations.length > 0;
   const linkButton = 'inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium';
@@ -117,7 +137,9 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
   const dialogs: Record<Action, { title: string; description: ReactNode; confirmLabel: string; tone?: 'danger'; commentLabel?: string; commentRequired?: boolean; disabled?: boolean }> = {
     approve: {
       title: `Approve ${r.requestNo}?`,
-      description: `${formatMoney(r.amount)} from ${r.fund.name} is reserved${fund ? ` (${formatMoney(fund.available)} free to request now)` : ''}. Nothing is deducted until the receipt is approved.${selfNote}`,
+      description: `${formatMoney(r.amount)} from ${r.fund.name} is reserved${fund ? ` (${formatMoney(fund.available)} free to request now)` : ''}. ${
+        reimbursement ? `${r.requestorName} paid first, so the fund pays them back once the receipts are approved.` : 'The treasurer then releases the cash.'
+      } Nothing is deducted until the receipt is approved.${selfNote}`,
       confirmLabel: 'Approve',
     },
     reject: { title: `Reject ${r.requestNo}?`, description: 'The requestor is notified by email.', confirmLabel: 'Reject', tone: 'danger', commentLabel: 'Comment to the requestor' },
@@ -128,6 +150,12 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
       tone: 'danger',
       commentLabel: 'Reason',
       commentRequired: true,
+    },
+    release: {
+      title: `Release ${formatMoney(r.amount)} to ${r.requestorName}?`,
+      description: `Record that you handed the cash advance for ${r.requestNo} to ${r.requestorName}. They can then submit the receipts, and return what is left.`,
+      confirmLabel: 'Release cash',
+      commentLabel: 'Note',
     },
     submitReceipt: {
       title: 'Submit this liquidation?',
@@ -144,9 +172,11 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
         ? ''
         : over
           ? `Choose what happens to the amount above the approved ${formatMoney(latest.approvedAmount)}.${selfNote}`
-          : under
-            ? `${formatMoney(latest.fundUsed)} (the amount actually used) will be deducted from ${r.fund.name}. ${r.requestorName} then returns the change of ${formatMoney(latest.approvedAmount - latest.fundUsed)}, and the request is cleared once the treasurer records it.${selfNote}`
-            : `${formatMoney(latest.fundUsed)} will be deducted from ${r.fund.name}, and the request is cleared.${selfNote}`,
+          : reimbursement
+            ? `${formatMoney(latest.fundUsed)} will be deducted from ${r.fund.name}. The treasurer then pays it back to ${r.requestorName}, and the request is cleared once that is recorded.${selfNote}`
+            : under
+              ? `${formatMoney(latest.fundUsed)} (the amount actually used) will be deducted from ${r.fund.name}. ${r.requestorName} then returns the change of ${formatMoney(latest.approvedAmount - latest.fundUsed)}, and the request is cleared once the treasurer records it.${selfNote}`
+              : `${formatMoney(latest.fundUsed)} will be deducted from ${r.fund.name}, and the request is cleared.${selfNote}`,
       confirmLabel: 'Approve and deduct',
       disabled: over && !overChoice,
     },
@@ -233,6 +263,11 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
               </Button>
             </>
           )}
+          {viewer.canRelease && (
+            <Button onClick={openRelease}>
+              <Banknote className="size-4" aria-hidden /> Release cash
+            </Button>
+          )}
           {liquidationMode && viewer.canSettle && settlement && (
             <Button
               onClick={() => {
@@ -289,7 +324,17 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
         </Alert>
       )}
 
-      {liquidationMode && settlement && <SettlementBanner s={settlement} requestorName={r.requestorName} />}
+      {awaitingRelease && (
+        <Alert tone="info" className="mb-4" title={`Waiting for the cash to be released: ${formatMoney(r.amount)}`}>
+          {viewer.canRelease
+            ? `Hand the cash advance to ${r.requestorName}, then record it here with “Release cash”. They can only submit receipts after that.`
+            : viewer.isRequestor
+              ? 'The treasurer or the adviser releases the cash to you. You can submit the receipts once you have the money.'
+              : `The treasurer or the adviser still has to release the cash to ${r.requestorName}.`}
+        </Alert>
+      )}
+
+      {liquidationMode && settlement && <SettlementBanner s={settlement} requestorName={r.requestorName} reimbursement={reimbursement} />}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
@@ -300,12 +345,14 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
               <Item label="Designation">{r.requestorDesignation}</Item>
               <Item label="Fund">{r.fund.name}</Item>
               <Item label="Amount">{formatMoney(r.amount)}</Item>
-              <Item label="Date of use">{formatDate(r.useAt)}</Item>
+              <Item label="Type">{FUND_REQUEST_KIND_LABELS[r.kind]}{reimbursement && ' (paid by the requestor first)'}</Item>
+              <Item label={reimbursement ? 'Date paid' : 'Date of use'}>{formatDate(r.useAt)}</Item>
               <Item label="Filed">{formatDateTime(r.submittedAt)}</Item>
               <Item label="Purpose" wide>
                 {r.purpose}
               </Item>
               {r.approvedAt && <Item label="Approved">{`${formatDateTime(r.approvedAt)} by ${r.approvedByName}${r.selfApproved ? ' (self-approved)' : ''}`}</Item>}
+              {r.release && <ReleaseItem release={r.release} />}
               {r.clearedAt && <Item label="Cleared">{formatDateTime(r.clearedAt)}</Item>}
             </dl>
             <AttachmentLink requestId={r.id} set="request" files={r.attachments} label="Approved request document" />
@@ -335,7 +382,9 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
           {liquidationMode && inLiquidation && r.liquidations.length === 0 && !viewer.canSubmitReceipt && (
             <Card className="p-5">
               <h2 className="font-semibold">Liquidation</h2>
-              <p className="mt-1 text-sm text-slate-500">No receipts yet. {r.requestorName} submits them here once the money is used.</p>
+              <p className="mt-1 text-sm text-slate-500">
+                No receipts yet. {r.requestorName} submits them here {awaitingRelease ? 'once the cash is released and used' : reimbursement ? 'to be paid back' : 'once the money is used'}.
+              </p>
             </Card>
           )}
 
@@ -343,7 +392,9 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
             <Card className="space-y-4 p-5">
               <div>
                 <h2 className="font-semibold">{r.status === 'revision_requested' ? 'Revise the liquidation' : 'Liquidate'}</h2>
-                <p className="mt-0.5 text-sm text-slate-500">Add every official receipt and the items on it.</p>
+                <p className="mt-0.5 text-sm text-slate-500">
+                  Add every official receipt and the items on it.{reimbursement && ' Once they are approved, the treasurer pays you back the total.'}
+                </p>
                 {latest?.revisionMessage && r.status === 'revision_requested' && (
                   <Alert tone="warning" className="mt-2" title={`Message from ${latest.revisionRequestedByName}`}>
                     {latest.revisionMessage}
@@ -434,16 +485,54 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
                 options={[
                   {
                     value: 'reimburse',
-                    label: `Accept ${formatMoney(latest.fundUsed)} and reimburse the excess`,
-                    description: `${formatMoney(latest.fundUsed)} is deducted from ${r.fund.name}. The treasurer pays ${r.requestorName} ${formatMoney(latest.fundUsed - latest.approvedAmount)}, and the request is cleared once it is recorded.`,
+                    label: reimbursement ? `Accept and pay back all ${formatMoney(latest.fundUsed)}` : `Accept ${formatMoney(latest.fundUsed)} and reimburse the excess`,
+                    description: `${formatMoney(latest.fundUsed)} is deducted from ${r.fund.name}. The treasurer pays ${r.requestorName} ${formatMoney(reimbursement ? latest.fundUsed : latest.fundUsed - latest.approvedAmount)}, and the request is cleared once it is recorded.`,
                   },
                   {
                     value: 'absorb',
-                    label: `Charge only the approved ${formatMoney(latest.approvedAmount)}`,
-                    description: `Only ${formatMoney(latest.approvedAmount)} is deducted. ${r.requestorName} absorbs the ${formatMoney(latest.fundUsed - latest.approvedAmount)} excess, and the request is cleared now.`,
+                    label: reimbursement ? `Pay back only the approved ${formatMoney(latest.approvedAmount)}` : `Charge only the approved ${formatMoney(latest.approvedAmount)}`,
+                    description: reimbursement
+                      ? `Only ${formatMoney(latest.approvedAmount)} is deducted and paid back. ${r.requestorName} absorbs the ${formatMoney(latest.fundUsed - latest.approvedAmount)} excess.`
+                      : `Only ${formatMoney(latest.approvedAmount)} is deducted. ${r.requestorName} absorbs the ${formatMoney(latest.fundUsed - latest.approvedAmount)} excess, and the request is cleared now.`,
                   },
                 ]}
               />
+            </div>
+          )}
+          {action === 'release' && (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Given as" htmlFor="release-method">
+                  <Select id="release-method" value={releaseMethod} onChange={(e) => setReleaseMethod(e.target.value as ReleaseMethod)}>
+                    {RELEASE_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {RELEASE_METHOD_LABELS[m]}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Reference no." htmlFor="release-ref" optional>
+                  <Input
+                    id="release-ref"
+                    value={releaseRef}
+                    maxLength={60}
+                    onChange={(e) => setReleaseRef(e.target.value)}
+                    placeholder={releaseMethod === 'cash' ? 'e.g. voucher no.' : 'e.g. GCash ref. no.'}
+                  />
+                </Field>
+              </div>
+              <div className="space-y-1.5">
+                <p className="text-sm font-medium text-slate-800">Signed acknowledgment (optional)</p>
+                <p className="text-xs text-slate-500">A photo of the slip {r.requestorName} signed on receiving the cash. It goes on the last page of the liquidation report.</p>
+                <FileUploader
+                  files={proof}
+                  onChange={setProof}
+                  max={1}
+                  allowedMime={options.data?.uploadAllowedMime ?? ['image/jpeg', 'image/png', 'application/pdf']}
+                  maxBytes={options.data?.uploadMaxBytes ?? 10 * 1024 * 1024}
+                  label="Add a photo or PDF"
+                />
+              </div>
             </div>
           )}
           {action === 'settle' && (
@@ -472,6 +561,23 @@ function Item({ label, children, wide }: { label: string; children: ReactNode; w
       <dt className="text-slate-500">{label}</dt>
       <dd className="mt-0.5 whitespace-pre-line">{children}</dd>
     </div>
+  );
+}
+
+function ReleaseItem({ release: c }: { release: CashRelease }) {
+  return (
+    <Item label="Cash released" wide>
+      {formatDateTime(c.releasedAt)} by {c.releasedByName}
+      {c.releasedByDesignation && ` (${c.releasedByDesignation})`}
+      {c.method && ` · ${RELEASE_METHOD_LABELS[c.method]}`}
+      {c.reference && ` · Ref. ${c.reference}`}
+      {c.note && <span className="block text-slate-600">Note: {c.note}</span>}
+      {c.file && (
+        <a href={c.file.url} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 font-medium text-brand-700 underline">
+          <Paperclip className="size-3.5" aria-hidden /> Signed acknowledgment
+        </a>
+      )}
+    </Item>
   );
 }
 
@@ -610,13 +716,13 @@ function LiquidationItem({ requestId, l }: { requestId: string; l: Liquidation }
 }
 
 /** What is still owed between the requestor and the org after the receipt was approved, or how it was settled. */
-function SettlementBanner({ s, requestorName }: { s: Settlement; requestorName: string }) {
+function SettlementBanner({ s, requestorName, reimbursement }: { s: Settlement; requestorName: string; reimbursement: boolean }) {
   const amount = formatMoney(s.amount);
   if (!s.settledAt) {
     return (
       <Alert tone="warning" className="mb-4" title={s.kind === 'reimburse' ? `Reimbursement due: ${amount} to ${requestorName}` : `Change to return: ${amount} from ${requestorName}`}>
         {s.kind === 'reimburse'
-          ? `${requestorName} spent more than the cash advance. The treasurer pays them ${amount} and records it here; then the request is cleared.`
+          ? `${requestorName} ${reimbursement ? 'paid for this with their own money' : 'spent more than the cash advance'}. The treasurer pays them ${amount} and records it here; then the request is cleared.`
           : `${requestorName} spent less than the cash advance and returns ${amount} to the treasurer, who records it here; then the request is cleared.`}
       </Alert>
     );

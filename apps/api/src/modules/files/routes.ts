@@ -31,7 +31,9 @@ async function assertCanView(req: Request, file: StoredFile) {
   });
   const proofOf = await prisma.liquidationReceipt.findFirst({ where: { settlementFileId: file.id }, include: { fundRequest: { include: { fund: true } } } });
   if (proofOf && (await canViewRequest(ay.id, { userId, perms }, proofOf.fundRequest))) return;
-  if (links.length === 0 && !proofOf) {
+  const releaseOf = await prisma.fundRequest.findFirst({ where: { releaseFileId: file.id }, include: { fund: true } });
+  if (releaseOf && (await canViewRequest(ay.id, { userId, perms }, releaseOf))) return;
+  if (links.length === 0 && !proofOf && !releaseOf) {
     const isLogo = await prisma.aySetting.count({ where: { academicYearId: ay.id, OR: [{ logoFileId: file.id }, { receiptLogoFileId: file.id }] } });
     if (isLogo || file.uploadedById === userId) return;
     throw notFound('File not found.');
