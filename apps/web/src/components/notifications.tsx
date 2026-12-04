@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { timeAgo } from '../lib/format';
 import type { AppNotification, NotificationPage } from '../lib/types';
+import { useToast } from './Toast';
 import { Spinner, cx } from './ui';
 
 /** An icon per kind of event (the part of the type before the dot). */
@@ -29,8 +30,60 @@ export function useOpenNotification() {
   };
 }
 
-/** The bell in the header: the unread count and the latest notices in a dropdown. */
-export function NotificationBell({ unreadCount }: { unreadCount: number }) {
+/** How often the bell checks for new notices while the page is in view. */
+const POLL_MS = 10_000;
+
+const BASE_TITLE = document.title;
+
+/**
+ * The unread count, kept current: checked every few seconds while the page is in view, and at once
+ * when the user comes back to it. A notice that arrives meanwhile pops up, the bell swings, and the
+ * lists and menu counts it may have changed are refreshed. `ring` goes up by one per arrival.
+ */
+export function useLiveNotifications() {
+  const { ay } = useAuth();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const open = useOpenNotification();
+  const [ring, setRing] = useState(0);
+  const seen = useRef<{ ayId?: string; id?: string | null }>({});
+  const unread = useQuery({
+    queryKey: ['notifications', ay?.id, 'unread'],
+    queryFn: () => api<{ count: number; latest: AppNotification | null }>('/notifications/unread-count', { background: true }),
+    refetchInterval: POLL_MS,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    enabled: Boolean(ay),
+  });
+  const count = unread.data?.count ?? 0;
+  const latest = unread.data?.latest ?? null;
+
+  useEffect(() => {
+    if (!unread.data || !ay) return;
+    const prev = seen.current;
+    seen.current = { ayId: ay.id, id: latest?.id ?? null };
+    // the first answer for an AY is what was already there, not news
+    if (prev.ayId !== ay.id || prev.id === (latest?.id ?? null) || !latest || latest.readAt) return;
+    setRing((r) => r + 1);
+    toast(latest.title, { icon: <NotificationIcon type={latest.type} className="text-brand-300" />, onClick: () => void open(latest) });
+    void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'notifications' && q.queryKey[1] === ay.id && q.queryKey[2] !== 'unread' });
+    void queryClient.invalidateQueries({ queryKey: ['fund-requests', ay.id] });
+    // only a new notice matters, so the toast and query helpers are left out
+  }, [ay?.id, latest?.id, unread.data]);
+
+  // the tab shows the count too, so it can be seen from another tab
+  useEffect(() => {
+    document.title = count > 0 ? `(${count > 99 ? '99+' : count}) ${BASE_TITLE}` : BASE_TITLE;
+    return () => {
+      document.title = BASE_TITLE;
+    };
+  }, [count]);
+
+  return { count, ring };
+}
+
+/** The bell in the header: the unread count and the latest notices in a dropdown. It swings when `ring` goes up. */
+export function NotificationBell({ unreadCount, ring = 0 }: { unreadCount: number; ring?: number }) {
   const { ay } = useAuth();
   const queryClient = useQueryClient();
   const open = useOpenNotification();
@@ -69,9 +122,9 @@ export function NotificationBell({ unreadCount }: { unreadCount: number }) {
         aria-expanded={shown}
         aria-haspopup="dialog"
       >
-        <Bell className="size-5" />
+        <Bell key={`bell-${ring}`} className={cx('size-5', ring > 0 && 'bell-ring')} />
         {unreadCount > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[10px] font-semibold leading-4 text-white">
+          <span key={`badge-${ring}`} className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[10px] font-semibold leading-4 text-white">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}

@@ -108,13 +108,16 @@ async function drawHeader(pdf: Pdf, h: ReportHeader, M: number, y: number) {
   return bottom + 12;
 }
 
+/** Paper sizes for the PDF, in points (long paper is 8.5 × 13 in). */
+const PDF_FORMAT: Record<ReportDoc['paperSize'], string | [number, number]> = { A4: 'a4', LETTER: 'letter', LEGAL: 'legal', FOLIO: [612, 936] };
+
 /**
  * The report as a real PDF (selectable text, repeated table headers, page numbers). The
  * built-in PDF fonts have no peso sign, so amounts are plain numbers under "(PHP)" headings.
  */
 export async function downloadPdf(doc: ReportDoc) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-  const pdf = new jsPDF({ unit: 'pt', format: doc.paperSize.toLowerCase(), orientation: isLandscape(doc) ? 'landscape' : 'portrait' });
+  const pdf = new jsPDF({ unit: 'pt', format: PDF_FORMAT[doc.paperSize], orientation: isLandscape(doc) ? 'landscape' : 'portrait' });
   const W = pdf.internal.pageSize.getWidth();
   const M = 36;
   let y = M;

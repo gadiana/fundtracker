@@ -6,5 +6,7 @@ DB_URL="${DATABASE_URL_UNPOOLED:-$DATABASE_URL}"
 DATABASE_URL="$DB_URL" npm run db:migrate
 if [ "$SEED_SAMPLE_DATA" = "true" ]; then
   DATABASE_URL="$DB_URL" npm run db:seed
+  # payments and fund requests, once the adviser has signed up (skipped when there are payments)
+  DATABASE_URL="$DB_URL" npm run db:sample || echo "Sample transactions failed; the deploy goes on."
 fi
 npm run build

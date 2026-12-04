@@ -34,7 +34,7 @@ import { ACCENTS, useTheme, type ThemeMode } from '../lib/theme';
 import { NoAccess } from '../pages/NoAccess';
 import { useRequestCounts } from '../pages/requests/RequestsPage';
 import { Avatar } from './Avatar';
-import { NotificationBell } from './notifications';
+import { NotificationBell, useLiveNotifications } from './notifications';
 import { PageHeader, Select, Spinner, cx } from './ui';
 import { lockScroll } from '../lib/scrollLock';
 
@@ -230,12 +230,7 @@ export function AppShell() {
   const [wizardRequested, setWizardRequested] = useState(false);
   const location = useLocation();
 
-  const unread = useQuery({
-    queryKey: ['notifications', ay?.id, 'unread'],
-    queryFn: () => api<{ count: number }>('/notifications/unread-count', { background: true }),
-    refetchInterval: 60_000,
-    enabled: Boolean(ay),
-  });
+  const live = useLiveNotifications();
 
   useEffect(() => setDrawerOpen(false), [location.pathname]);
 
@@ -257,7 +252,6 @@ export function AppShell() {
   const showPage = isActiveMember || ALWAYS_OPEN.includes(location.pathname);
   // an AY that requires two-factor sign-in shows only the setup until it's done (the API refuses the rest)
   const needsTwoFactor = Boolean(ay?.membership && ay.twoFactorMode === 'required' && !me?.user.twoFactorEnabled);
-  const unreadCount = unread.data?.count ?? 0;
   const counts = useRequestCounts().data;
   // the red number beside a menu item: what waits for this user there
   const badges: Record<string, number> = {
@@ -365,7 +359,7 @@ export function AppShell() {
           </button>
           <div className="min-w-0 flex-1 md:hidden">{brand}</div>
           <div className="hidden flex-1 md:block" />
-          <NotificationBell unreadCount={unreadCount} />
+          <NotificationBell unreadCount={live.count} ring={live.ring} />
           <UserMenu />
         </div>
       </header>

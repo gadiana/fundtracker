@@ -269,6 +269,11 @@ describe('report formats', () => {
 
     const doc: ReportDoc = expectStatus(await collector.get('/reports/collections'), 200).body;
     expect(doc.paperSize).toBe('LEGAL');
+
+    // long paper (8.5 × 13 in) too
+    expectStatus(await adviser.patch('/settings', { reportFormats: { ...settings.reportFormats, collections: { ...format, paperSize: 'FOLIO' } } }), 200);
+    expect(expectStatus(await collector.get('/reports/collections'), 200).body.paperSize).toBe('FOLIO');
+    expectStatus(await adviser.patch('/settings', { reportFormats: { ...settings.reportFormats, collections: format } }), 200);
     // the org has no logo in the tests, so only the uploaded one shows; the first is closest to the text
     expect(doc.header).toMatchObject({ logosLeft: [`/api/public/ays/${ay.id}/report-logo/${logo}`], logosRight: [`/api/public/ays/${ay.id}/report-logo/${logo}`], logoSize: 64, logoPlacement: 'beside', logoGap: 30 });
     expect(doc.header.lines).toEqual([

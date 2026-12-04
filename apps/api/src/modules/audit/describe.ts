@@ -134,7 +134,7 @@ function changes(before: Data, after: Data) {
 
 // ───────────── report formats (Settings → Reports) ─────────────
 
-const PAPER: Record<string, string> = { A4: 'A4', LETTER: 'Letter', LEGAL: 'Legal' };
+const PAPER: Record<string, string> = { A4: 'A4', LETTER: 'Letter', LEGAL: 'Legal', FOLIO: 'Long (8.5 × 13 in)' };
 const PLACE: Record<string, string> = { beside: 'beside the text', edges: 'at the page edges' };
 const ALIGN: Record<string, string> = { left: 'left', center: 'centered', right: 'right' };
 const list = (v: unknown): Data[] => (Array.isArray(v) ? v.filter((x): x is Data => Boolean(x) && typeof x === 'object') : []);

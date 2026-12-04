@@ -12,7 +12,8 @@ export const LOGO_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as cons
 export const DATE_FORMATS = ['YYYY-MM-DD', 'MM/DD/YYYY', 'DD/MM/YYYY', 'MMM D, YYYY'] as const;
 export const ALLOCATION_MODES = ['hybrid', 'priority_only', 'staff_chooses'] as const;
 export const APPROVAL_RULES = ['any_one', 'all_required'] as const;
-export const PAPER_SIZES = ['A4', 'LETTER', 'LEGAL'] as const;
+/** FOLIO is long paper, 8.5 × 13 in. */
+export const PAPER_SIZES = ['A4', 'LETTER', 'LEGAL', 'FOLIO'] as const;
 
 export const MIN_UPLOAD_BYTES = 100 * 1024;
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;

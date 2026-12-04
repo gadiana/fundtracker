@@ -95,6 +95,7 @@ enum PaperSize {
   A4
   LETTER
   LEGAL
+  FOLIO
 
   @@map("paper_size")
 }

@@ -3,7 +3,7 @@ import { SectionFilter } from '../../components/SectionSelect';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, FileBarChart, Search } from 'lucide-react';
 import { FUND_REQUEST_STATUSES, FUND_REQUEST_STATUS_LABELS, REPORT_TITLES, type ReportKind } from '@sft/shared';
-import { Alert, Button, Card, EmptyState, Field, Input, PageHeader, Select, Spinner } from '../../components/ui';
+import { Alert, Button, Card, EmptyState, Field, Input, PageHeader, Select, Spinner, cx } from '../../components/ui';
 import { api, describeError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { yearLevelLabel } from '../../lib/format';
@@ -16,11 +16,11 @@ function openReport(kind: ReportKind, params: Record<string, string>) {
   window.open(`/print/report/${kind}?${q}`, '_blank', 'noopener');
 }
 
-function ReportCard({ kind, description, children, onOpen, disabled }: { kind: ReportKind; description: string; children?: ReactNode; onOpen: () => void; disabled?: boolean }) {
+function ReportCard({ kind, description, children, onOpen, disabled }: { kind: ReportKind; description?: string; children?: ReactNode; onOpen: () => void; disabled?: boolean }) {
   return (
     <Card className="flex flex-col p-5">
-      <h2 className="font-semibold">{REPORT_TITLES[kind]}</h2>
-      <p className="mb-4 text-sm text-slate-600">{description}</p>
+      <h2 className={cx('font-semibold', !description && 'mb-4')}>{REPORT_TITLES[kind]}</h2>
+      {description && <p className="mb-4 text-sm text-slate-600">{description}</p>}
       <div className="flex-1 space-y-3">{children}</div>
       <div className="mt-4 flex justify-end">
         <Button onClick={onOpen} disabled={disabled}>
@@ -93,10 +93,7 @@ export function ReportsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Reports"
-        description="Printable reports with the organization’s header and signatories (Settings → Reports). Each opens in a new tab, where you can print it or download it as PDF or CSV."
-      />
+      <PageHeader title="Reports" />
       {!o.canSeeCollections && !o.canSeeUsage ? (
         <Card>
           <EmptyState icon={FileBarChart} title="No reports for your position" />
@@ -116,7 +113,7 @@ export function ReportsPage() {
             </ReportCard>
           )}
           {o.canSeeUsage && (
-            <ReportCard kind="fund-usage" description="Requests filed, approved and actually used." onOpen={() => openReport('fund-usage', params(usage))}>
+            <ReportCard kind="fund-usage" onOpen={() => openReport('fund-usage', params(usage))}>
               <Dates v={usage} set={setUsage} />
               <div className="grid grid-cols-2 gap-2">
                 <Select aria-label="Fund" value={usage.fundId ?? ''} onChange={(e) => setUsage('fundId', e.target.value)}>
@@ -199,12 +196,7 @@ function LiquidationCard() {
     },
   });
   return (
-    <ReportCard
-      kind="liquidation"
-      description="Every receipt and item of one fund request against the approved amount. The receipts are printed on the last pages."
-      onOpen={() => openReport('liquidation', { requestId })}
-      disabled={!requestId}
-    >
+    <ReportCard kind="liquidation" onOpen={() => openReport('liquidation', { requestId })} disabled={!requestId}>
       <Field label="Fund request" htmlFor="liq-pick">
         <Select id="liq-pick" value={requestId} onChange={(e) => setRequestId(e.target.value)} disabled={requests.isLoading}>
           <option value="">{requests.isLoading ? 'Loading…' : requests.data?.length ? 'Choose a request…' : 'No liquidated requests yet'}</option>

@@ -42,10 +42,19 @@ notificationsRouter.get('/', async (req, res) => {
   res.json({ items, nextCursor: rows.length > q.limit && last ? `${last.createdAt.toISOString()}_${last.id}` : null });
 });
 
+/** Polled every few seconds: the unread count, and the newest notice so a new one can be shown as it arrives. */
 notificationsRouter.get('/unread-count', async (req, res) => {
   const { ay } = ctxOf(req);
-  const count = await prisma.notification.count({ where: { ...whereFor(req.user!.id, ay.id), readAt: null } });
-  res.json({ count });
+  const where = whereFor(req.user!.id, ay.id);
+  const [count, latest] = await Promise.all([
+    prisma.notification.count({ where: { ...where, readAt: null } }),
+    prisma.notification.findFirst({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, type: true, title: true, body: true, linkPath: true, readAt: true, createdAt: true },
+    }),
+  ]);
+  res.set('Cache-Control', 'no-store').json({ count, latest });
 });
 
 notificationsRouter.post('/:id/read', async (req, res) => {

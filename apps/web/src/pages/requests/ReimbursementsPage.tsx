@@ -30,7 +30,7 @@ export function ReimbursementsPage() {
 
   return (
     <>
-      <PageHeader title="Reimbursements" description="When more was spent than approved and the fund pays the requestor back." />
+      <PageHeader title="Reimbursements" />
       {tabs.length > 1 && <Tabs tabs={tabs} current={scope} onChange={(tab) => setParams({ tab })} />}
       <RequestList
         list={list}

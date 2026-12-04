@@ -1,0 +1,175 @@
+/**
+ * Sample transactions for the seeded AY 2026-2027: payments (one of them voided), and fund requests
+ * in every stage, from pending to cleared, with their liquidations and settlements.
+ *
+ * They are made through the API itself, as the AY's adviser, so they pass the same checks and
+ * leave the same receipts, balances, notifications and activity log as when done in the app.
+ * Run it after `npm run db:seed` and after the adviser has signed up. It does nothing when the AY
+ * already has payments, so running it again is safe.
+ *
+ * No email is sent: the mail server is switched off for this run, and the emails it would have
+ * sent are not kept.
+ */
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+
+process.env.SMTP_HOST = '';
+
+const { createApp } = await import('../src/app');
+const { prisma } = await import('../src/db');
+const { COOKIES, signAccessToken } = await import('../src/lib/session');
+
+const AY_START_YEAR = 2026;
+
+/** A one-page PDF with a bold title and some lines, standing in for a scanned document. */
+function samplePdf(title: string, lines: string[]) {
+  const esc = (s: string) => s.replace(/[\\()]/g, (c) => `\\${c}`);
+  const text = [
+    `BT /F2 16 Tf 72 720 Td (${esc(title)}) Tj ET`,
+    ...lines.map((l, i) => `BT /F1 11 Tf 72 ${690 - i * 18} Td (${esc(l)}) Tj ET`),
+    'BT /F1 9 Tf 72 72 Td (Sample document) Tj ET',
+  ].join('\n');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
+    `<< /Length ${Buffer.byteLength(text, 'latin1')} >>\nstream\n${text}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(Buffer.byteLength(pdf, 'latin1'));
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(pdf, 'latin1');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
+
+/** Today in Philippine time, yyyy-mm-dd. */
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const useAt = (days: number) => new Date(`${today}T12:00:00+08:00`).getTime() + days * 86_400_000;
+
+async function main() {
+  const ay = await prisma.academicYear.findUnique({ where: { startYear: AY_START_YEAR } });
+  if (!ay) return console.info('Sample transactions skipped: run the seed first.');
+  if (ay.status !== 'open') return console.info(`Sample transactions skipped: AY ${ay.label} is closed.`);
+  if (await prisma.payment.count({ where: { academicYearId: ay.id } })) return console.info(`Sample transactions skipped: AY ${ay.label} already has payments.`);
+  const adviser = await prisma.userAyRole.findFirst({ where: { academicYearId: ay.id, role: 'adviser', status: 'active' } });
+  if (!adviser) return console.info(`Sample transactions skipped: AY ${ay.label} has no adviser yet. Sign up first, then run this again.`);
+
+  // a short session of the adviser's own, removed again at the end
+  const session = await prisma.userSession.create({
+    data: { userId: adviser.userId, refreshTokenHash: randomBytes(32).toString('hex'), userAgent: 'Sample data', expiresAt: new Date(Date.now() + 15 * 60_000) },
+  });
+  const startedAt = new Date();
+  const server = createApp().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+  const csrf = randomBytes(24).toString('base64url');
+  const headers = {
+    cookie: `${COOKIES.access}=${signAccessToken({ userId: adviser.userId, sessionId: session.id })}; ${COOKIES.csrf}=${csrf}`,
+    'X-CSRF-Token': csrf,
+    'X-AY-Id': ay.id,
+  };
+
+  async function call<T = Record<string, unknown>>(method: string, path: string, body?: object | FormData): Promise<T> {
+    const isForm = body instanceof FormData;
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: isForm ? headers : { ...headers, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status} ${JSON.stringify(data)}`);
+    return data as T;
+  }
+
+  const upload = async (name: string, title: string, lines: string[]) => {
+    const form = new FormData();
+    form.append('file', new Blob([samplePdf(title, lines)], { type: 'application/pdf' }), name);
+    return (await call<{ id: string }>('POST', '/uploads', form)).id;
+  };
+
+  try {
+    const students = await prisma.student.findMany({ where: { academicYearId: ay.id }, orderBy: { studentNumber: 'asc' } });
+    const byNumber = (n: string) => students.find((s) => s.studentNumber === n)!;
+    const funds = await prisma.fund.findMany({ where: { academicYearId: ay.id } });
+    const fund = (name: string) => funds.find((f) => f.name === name)!.id;
+
+    // payments: amounts in centavos, applied to the funds in their priority order
+    const pay = (n: string, amount: number, notes?: string) =>
+      call<{ receipt: { id: string } }>('POST', '/payments', { idempotencyKey: randomUUID(), studentId: byNumber(n).id, amount, notes });
+    for (const n of ['1001', '1003', '1004', '1005', '1008', '1009', '1010']) await pay(n, 95_000);
+    await pay('1011', 50_000, 'Will pay the rest next week');
+    await pay('1012', 30_000);
+    const wrong = await pay('1007', 95_000);
+    await call('POST', `/payments/${wrong.receipt.id}/void`, { reason: 'Posted to the wrong student; the payment was from Carlo Bautista.' });
+    await pay('1006', 95_000, 'Paid by the parent');
+    await pay('1007', 60_000);
+
+    const file = (fundName: string, amount: number, purpose: string, days: number, letter: string[]) =>
+      upload('Request letter.pdf', 'Request for Funds', [purpose, ...letter]).then((doc) =>
+        call<{ id: string; requestNo: string }>('POST', '/fund-requests', { fundId: fund(fundName), amount, purpose, useAt: new Date(useAt(days)).toISOString(), attachmentIds: [doc] }),
+      );
+    const latestLiquidation = async (requestId: string) => (await prisma.liquidationReceipt.findFirstOrThrow({ where: { fundRequestId: requestId }, orderBy: { version: 'desc' } })).id;
+    const receipt = async (usedFor: string, payee: string, receiptNo: string, items: [string, number, number][]) => ({
+      usedFor,
+      payee,
+      receiptNo,
+      receiptDate: today,
+      items: items.map(([description, quantity, unitCost]) => ({ description, quantity, unitCost })),
+      attachmentIds: [await upload(`OR ${receiptNo}.pdf`, `Official Receipt No. ${receiptNo}`, [payee, ...items.map(([d, q, c]) => `${q} x ${d} @ PHP ${(c / 100).toFixed(2)}`)])],
+    });
+
+    // 1. cleared: approved, liquidated with change, and the change returned
+    const assembly = await file('Student Fee', 150_000, 'Snacks and water for the general assembly', 0, ['Attendees: about 120 students', 'Venue: CICS Function Hall']);
+    await call('POST', `/fund-requests/${assembly.id}/approve`);
+    await call('POST', `/fund-requests/${assembly.id}/liquidations`, {
+      receipts: [
+        await receipt('Snacks', 'Mang Inasal Catering', '004512', [['Packed snacks', 120, 1_100]]),
+        await receipt('Drinking water', 'Aqua Haus Refilling Station', '118230', [['5-gallon water', 6, 1_000], ['Paper cups (pack of 50)', 3, 2_000]]),
+      ],
+      remarks: 'The change of PHP 60.00 was returned to the treasurer.',
+    });
+    await call('POST', `/fund-requests/${assembly.id}/liquidations/${await latestLiquidation(assembly.id)}/approve`, {});
+    await call('POST', `/fund-requests/${assembly.id}/settle`, { note: 'Change of PHP 60.00 received.' });
+
+    // 2. spent more than approved: the fund reimburses the requestor (left for the treasurer to pay)
+    const palaro = await file('Palaro', 60_000, 'Tarpaulin and banners for the Palaro', 0, ['One 4 x 8 ft tarpaulin and two banners']);
+    await call('POST', `/fund-requests/${palaro.id}/approve`);
+    await call('POST', `/fund-requests/${palaro.id}/liquidations`, {
+      receipts: [await receipt('Printing', 'PrintHub Zamboanga', '20931', [['Tarpaulin 4 x 8 ft', 1, 48_000], ['Banner 2 x 6 ft', 2, 8_500]])],
+    });
+    await call('POST', `/fund-requests/${palaro.id}/liquidations/${await latestLiquidation(palaro.id)}/approve`, { overAmount: 'reimburse' });
+
+    // 3. approved, waiting for its receipts
+    const books = await file('Books', 100_000, 'Down payment for the yearbook print run', 7, ['Printer: ZC Press', 'Balance due on delivery']);
+    await call('POST', `/fund-requests/${books.id}/approve`);
+
+    // 4. still waiting for approval
+    await file('Student Fee', 80_000, 'Decorations for the Christmas party', 10, ['Lights, garlands and table covers']);
+
+    // 5. rejected
+    const jackets = await file('Student Fee', 200_000, 'Jackets for the officers', 14, ['15 pieces, with the CICS logo']);
+    await call('POST', `/fund-requests/${jackets.id}/reject`, { comment: 'Not covered by the Student Fee. Please use personal funds.' });
+
+    console.info(`Sample transactions added to AY ${ay.label}: 12 payments (1 voided) and 5 fund requests.`);
+  } finally {
+    server.close();
+    await prisma.userSession.delete({ where: { id: session.id } }).catch(() => undefined);
+    // the emails this run would have sent; none were delivered
+    await prisma.emailOutbox.deleteMany({ where: { createdAt: { gte: startedAt }, status: 'failed', lastError: { startsWith: 'Not delivered' } } });
+  }
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

@@ -9,7 +9,8 @@ import { useAuth } from '../../lib/auth';
 import { fileImages } from '../../lib/pdfPages';
 import { downloadCsv, downloadPdf, formatCell, isLandscape, isNumeric } from '../../lib/report';
 
-const PAGE_SIZE = { A4: 'A4', LETTER: 'letter', LEGAL: 'legal' } as const;
+/** Page sizes as width and height in portrait; CSS has no name for long (8.5 × 13 in) paper. */
+const PAGE_SIZE = { A4: ['210mm', '297mm'], LETTER: ['8.5in', '11in'], LEGAL: ['8.5in', '14in'], FOLIO: ['8.5in', '13in'] } as const;
 
 /**
  * A report on its own page (opened in a new tab), laid out for paper: Print uses the AY's
@@ -45,7 +46,7 @@ export function ReportPrintPage() {
 
   return (
     <div className="force-light min-h-dvh bg-slate-100 print:bg-white">
-      <style>{`@page { size: ${PAGE_SIZE[doc.paperSize]} ${isLandscape(doc) ? 'landscape' : 'portrait'}; margin: 12mm; }`}</style>
+      <style>{`@page { size: ${(isLandscape(doc) ? [...PAGE_SIZE[doc.paperSize]].reverse() : PAGE_SIZE[doc.paperSize]).join(' ')}; margin: 12mm; }`}</style>
       <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-4 py-2 text-white">
         <p className="truncate text-sm font-medium">{doc.title}</p>
         <div className="flex gap-2">
