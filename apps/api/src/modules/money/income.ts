@@ -1,11 +1,11 @@
 import { Router, type RequestHandler } from 'express';
 import type { OtherIncome, Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { formatCentavos, INCOME_SOURCE_LABELS, INCOME_SOURCES, otherIncomeCreateSchema, otherIncomeVoidSchema } from '@sft/shared';
+import { formatCentavos, INCOME_SOURCE_LABELS, INCOME_SOURCES, otherIncomeCreateSchema, otherIncomePatchSchema, otherIncomeVoidSchema } from '@sft/shared';
 import { prisma } from '../../db';
 import { accountFor, recordMovement, reverseMovements } from '../../lib/accounts';
 import { writeAudit } from '../../lib/audit';
-import { visibleFundsWhere } from '../../lib/confidential';
+import { canSeeConfidential, canSeeIncome, visibleFundsWhere, visibleIncomeWhere } from '../../lib/confidential';
 import { badRequest, conflict, forbidden, notFound, uuidParam } from '../../lib/http';
 import { requireAuth } from '../../middleware/auth';
 import { ayContext, ctxOf, requireAdviser, requireMember, requireOpenAy } from '../../middleware/ay';
@@ -21,14 +21,15 @@ type Tx = Prisma.TransactionClient;
 export const incomeRouter = Router();
 incomeRouter.use(requireAuth, ayContext, requireMember);
 
+/** Positions with "See other income" (and the adviser) open the list. */
 const canSee: RequestHandler = (req, _res, next) => {
-  const { perms } = ctxOf(req);
-  if (!perms.includes('manage') && !perms.includes('collect') && !perms.includes('view_funds')) throw forbidden();
+  if (!canSeeIncome(ctxOf(req).perms)) throw forbidden('Your position can’t see other income.');
   next();
 };
+/** Recording also needs "Collect payments": the treasurer (or whoever collects) and the adviser. */
 const canRecord: RequestHandler = (req, _res, next) => {
   const { perms } = ctxOf(req);
-  if (!perms.includes('manage') && !perms.includes('collect')) throw forbidden('Only the treasurer or the adviser can record income.');
+  if (!perms.includes('manage') && !(perms.includes('collect') && perms.includes('view_income'))) throw forbidden('Only the treasurer or the adviser can record income.');
   next();
 };
 
@@ -63,6 +64,7 @@ async function view(rows: OtherIncome[]) {
       reference: r.reference,
       amount: Number(r.amount),
       receivedAt: r.receivedAt,
+      isConfidential: r.isConfidential,
       fund: funds.find((f) => f.id === r.fundId) ?? null,
       account: accounts.find((a) => a.id === r.accountId) ?? null,
       file: file ? { id: file.id, name: file.originalName, mimeType: file.mimeType, sizeBytes: file.sizeBytes, url: `/api/files/${file.id}` } : null,
@@ -86,24 +88,30 @@ incomeRouter.get('/', canSee, async (req, res) => {
   const { ay, perms } = ctxOf(req);
   const q = listQuery.parse(req.query);
   const funds = await prisma.fund.findMany({ where: { academicYearId: ay.id, ...visibleFundsWhere(perms) }, select: { id: true } });
-  const rows = await prisma.otherIncome.findMany({
-    where: {
-      academicYearId: ay.id,
-      fundId: q.fundId ? { in: funds.map((f) => f.id).filter((id) => id === q.fundId) } : { in: funds.map((f) => f.id) },
-      ...(q.source ? { source: q.source } : {}),
-    },
-    orderBy: [{ receivedAt: 'desc' }, { createdAt: 'desc' }],
-    take: 500,
-  });
+  const filters: Prisma.OtherIncomeWhereInput = {
+    academicYearId: ay.id,
+    ...(q.fundId ? { fundId: q.fundId } : {}),
+    ...(q.source ? { source: q.source } : {}),
+  };
+  const [rows, all] = await Promise.all([
+    prisma.otherIncome.findMany({
+      where: { ...filters, ...visibleIncomeWhere(perms), fundId: { in: funds.map((f) => f.id).filter((id) => !q.fundId || id === q.fundId) } },
+      orderBy: [{ receivedAt: 'desc' }, { createdAt: 'desc' }],
+      take: 500,
+    }),
+    prisma.otherIncome.count({ where: filters }),
+  ]);
   const items = await view(rows);
   const posted = items.filter((i) => i.status === 'posted');
-  res.json({ items, total: posted.reduce((s, i) => s + i.amount, 0) });
+  // records left out because they (or their fund) are confidential: the page says how many
+  res.json({ items, total: posted.reduce((s, i) => s + i.amount, 0), hidden: all - rows.length });
 });
 
 incomeRouter.post('/', canRecord, requireOpenAy, async (req, res) => {
   const body = otherIncomeCreateSchema.parse(req.body);
   const { ay, perms, actor } = ctxOf(req);
   if (body.receivedAt.getTime() > Date.now() + 60_000) throw badRequest('FUTURE_DATE', 'The date received can’t be in the future.');
+  if (body.isConfidential && !canSeeConfidential(perms)) throw forbidden('Only positions that see confidential income can mark it confidential.');
   const fund = await prisma.fund.findFirst({ where: { id: body.fundId, academicYearId: ay.id, isActive: true, ...visibleFundsWhere(perms) } });
   if (!fund) throw notFound('Fund not found.');
 
@@ -123,6 +131,7 @@ incomeRouter.post('/', canRecord, requireOpenAy, async (req, res) => {
         reference: body.reference ?? null,
         amount: BigInt(body.amount),
         receivedAt: body.receivedAt,
+        isConfidential: body.isConfidential,
         fileId: file?.id ?? null,
         recordedById: actor.id!,
         recordedByName: actor.name,
@@ -160,12 +169,38 @@ incomeRouter.post('/', canRecord, requireOpenAy, async (req, res) => {
         account: account.name,
         reference: body.reference ?? null,
         attachment: Boolean(file),
+        isConfidential: body.isConfidential,
       },
       req,
     });
     return income;
   });
   res.status(201).json((await view([income]))[0]);
+});
+
+/** Mark a record confidential or not. Whoever records income and sees confidential records may. */
+incomeRouter.patch('/:id', canRecord, requireOpenAy, async (req, res) => {
+  const { isConfidential } = otherIncomePatchSchema.parse(req.body);
+  const { ay, perms, actor } = ctxOf(req);
+  if (!canSeeConfidential(perms)) throw forbidden('Only positions that see confidential income can change this.');
+  const income = await prisma.otherIncome.findFirst({ where: { id: uuidParam(req.params.id), academicYearId: ay.id } });
+  if (!income) throw notFound('Income not found.');
+  if (income.isConfidential === isConfidential) return res.json((await view([income]))[0]);
+  const updated = await prisma.$transaction(async (tx) => {
+    const updated = await tx.otherIncome.update({ where: { id: income.id }, data: { isConfidential } });
+    await writeAudit(tx, {
+      ayId: ay.id,
+      actor,
+      action: 'update',
+      entityType: 'other_income',
+      entityId: income.id,
+      before: { incomeNo: income.incomeNo, isConfidential: income.isConfidential },
+      after: { incomeNo: income.incomeNo, isConfidential },
+      req,
+    });
+    return updated;
+  });
+  res.json((await view([updated]))[0]);
 });
 
 /** The adviser voids a mistake: the fund and the account give the money back, the record stays. */

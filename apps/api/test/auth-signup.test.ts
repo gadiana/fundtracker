@@ -108,7 +108,7 @@ describe('signup and approval', () => {
 
     const me = expectStatus(await staff.get('/auth/me'), 200).body;
     const access = me.academicYears.find((a: { id: string }) => a.id === ayId).membership;
-    expect(access.permissions).toEqual(['collect', 'view_funds']);
+    expect(access.permissions).toEqual(['collect', 'view_funds', 'view_income']);
 
     // staff can't manage accounts, even once approved
     expect((await staff.get('/members')).status).toBe(403);

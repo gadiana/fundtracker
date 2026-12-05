@@ -4,6 +4,7 @@ import { cashCountSchema, formatCentavos, MONEY_ACCOUNT_KIND_LABELS, moneyAccoun
 import { prisma } from '../../db';
 import { accountBalance, defaultAccount, reconciliation, recordMovement } from '../../lib/accounts';
 import { writeAudit } from '../../lib/audit';
+import { incomeLabelMasker } from '../../lib/confidential';
 import { badRequest, conflict, forbidden, notFound, uuidParam } from '../../lib/http';
 import { requireAuth } from '../../middleware/auth';
 import { ayContext, ctxOf, requireAdviser, requireMember, requireOpenAy } from '../../middleware/ay';
@@ -135,9 +136,10 @@ accountsRouter.patch('/:id', requireAdviser, requireOpenAy, async (req, res) => 
 
 /** Every movement of one account, newest first, with the balance after each. */
 accountsRouter.get('/:id/movements', treasurer, async (req, res) => {
-  const { ay } = ctxOf(req);
+  const { ay, perms } = ctxOf(req);
   const account = await loadAccount(ay.id, uuidParam(req.params.id));
   const rows = await prisma.accountMovement.findMany({ where: { accountId: account.id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const mask = await incomeLabelMasker(perms, rows.map((m) => m.otherIncomeId));
   let running = 0n;
   const items = rows.map((m) => {
     running += m.amount;
@@ -146,7 +148,7 @@ accountsRouter.get('/:id/movements', treasurer, async (req, res) => {
       kind: m.kind,
       amount: Number(m.amount),
       balanceAfter: Number(running),
-      label: m.label,
+      label: mask(m.otherIncomeId, m.label, m.amount < 0n),
       createdAt: m.createdAt,
       createdByName: m.createdByName,
       fundRequestId: m.fundRequestId,

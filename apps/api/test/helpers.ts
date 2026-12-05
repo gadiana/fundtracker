@@ -33,7 +33,7 @@ export async function createAy(startYear = 2026, { current = true, closed = fals
     data: { academicYearId: ay.id, orgName: 'Sample Student Organization', orgAbbr: 'SSO', privacyConsentText: 'Test consent' },
   });
   const collector = await prisma.designation.create({
-    data: { academicYearId: ay.id, name: 'Collector', canCollect: true, sortOrder: 1 },
+    data: { academicYearId: ay.id, name: 'Collector', canCollect: true, canViewIncome: true, sortOrder: 1 },
   });
   const president = await prisma.designation.create({
     data: { academicYearId: ay.id, name: 'President', canFileRequests: true, sortOrder: 0 },

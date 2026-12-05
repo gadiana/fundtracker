@@ -8,7 +8,7 @@ A web app for a student organization to collect fees, track fund balances, handl
 - Fee collection with digital receipts and a QR status page
 - Fund balances and a full money history per fund
 - Fund requests (cash advance or reimbursement), approvals, cash release and liquidation receipts
-- Other income (donations, sponsorships, fundraising sales, school subsidies) with a payer and receipt
+- Other income (donations, sponsorships, fundraising sales, school subsidies) with a payer and receipt; who sees it is a position permission, and a record can be marked confidential
 - Cash box, bank and GCash accounts: transfers, cash counts, and a check that the accounts match the funds
 - Email and in-app notifications
 - Dashboard and printable reports (PDF, CSV)

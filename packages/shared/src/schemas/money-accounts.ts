@@ -37,12 +37,16 @@ export const otherIncomeCreateSchema = z.object({
   receivedAt: z.coerce.date({ error: 'Choose the date received' }),
   /** photo of the receipt issued, deed of donation, sales summary... optional */
   attachmentId: z.string().uuid().nullish(),
+  /** only the adviser and positions that see confidential funds see its details */
+  isConfidential: z.boolean().default(false),
 });
 export type OtherIncomeCreateInput = z.input<typeof otherIncomeCreateSchema>;
 
 export const otherIncomeVoidSchema = z.object({
   reason: z.string().trim().min(5, 'Give the reason for voiding (at least 5 characters)').max(500),
 });
+
+export const otherIncomePatchSchema = z.object({ isConfidential: z.boolean() }).strict();
 
 // ───────────── money accounts ─────────────
 

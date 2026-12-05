@@ -131,7 +131,7 @@ const router = createBrowserRouter([
       { path: 'liquidations', element: <LiquidationsPage /> },
       { path: 'liquidations/:id', element: <LiquidationDetailPage /> },
       { path: 'reimbursements', element: <ReimbursementsPage /> },
-      { path: 'income', element: <RequirePermission permission={['manage', 'collect', 'view_funds']}><IncomePage /></RequirePermission> },
+      { path: 'income', element: <RequirePermission permission="view_income"><IncomePage /></RequirePermission> },
       { path: 'accounts', element: <RequirePermission permission={['manage', 'collect']}><AccountsPage /></RequirePermission> },
       { path: 'funds', element: <RequirePermission permission="view_funds"><FundsPage /></RequirePermission> },
       { path: 'funds/:id', element: <RequirePermission permission="view_funds"><FundDetailPage /></RequirePermission> },

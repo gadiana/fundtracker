@@ -16,7 +16,7 @@ import {
 import type { z } from 'zod';
 import { prisma } from '../../db';
 import type { Actor } from '../../lib/audit';
-import { canSeeConfidential, fundLabelFor } from '../../lib/confidential';
+import { canSeeConfidential, fundLabelFor, incomeLabelMasker } from '../../lib/confidential';
 import { conflict, notFound } from '../../lib/http';
 import { endOfDayExclusive, periodLabel, startOfDay } from '../../lib/time';
 import { canViewRequest, receiptRef, requestInclude } from '../fund-requests/service';
@@ -315,10 +315,11 @@ export async function fundReport(ctx: ReportContext, q: z.infer<typeof fundRepor
       LIMIT ${REPORT_ROW_LIMIT}`,
   ]);
 
+  const mask = await incomeLabelMasker(ctx.perms, entries.map((e) => e.otherIncomeId));
   let running = Number(opening?._sum.amount ?? 0);
   const ledgerRows = entries.map((e) => {
     running += Number(e.amount);
-    return { createdAt: e.createdAt.toISOString(), type: LEDGER_LABELS[e.entryType] ?? e.entryType, label: e.label, amount: Number(e.amount), balance: running, by: e.createdByName };
+    return { createdAt: e.createdAt.toISOString(), type: LEDGER_LABELS[e.entryType] ?? e.entryType, label: mask(e.otherIncomeId, e.label, e.entryType === 'void'), amount: Number(e.amount), balance: running, by: e.createdByName };
   });
   const c = charges!;
   return base('fund', ctx, {

@@ -62,7 +62,7 @@ const NAV: { label?: string; items: NavItem[] }[] = [
       { to: '/requests', label: 'Fund requests', icon: FileText },
       { to: '/liquidations', label: 'Liquidations', icon: ReceiptText },
       { to: '/reimbursements', label: 'Reimbursements', icon: HandCoins },
-      { to: '/income', label: 'Other income', icon: PiggyBank, permission: ['manage', 'collect', 'view_funds'] },
+      { to: '/income', label: 'Other income', icon: PiggyBank, permission: 'view_income' },
       { to: '/accounts', label: 'Cash & accounts', icon: Landmark, permission: ['manage', 'collect'] },
     ],
   },

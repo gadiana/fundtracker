@@ -40,6 +40,7 @@ export const designationSchema = z.object({
   canCollect: z.boolean().default(false),
   isConfidentialExempt: z.boolean().default(false),
   canViewFunds: z.boolean().default(true),
+  canViewIncome: z.boolean().default(false),
   /** how many members may hold it at once (1 unless the adviser says otherwise); null = no limit */
   maxMembers: maxMembers.default(1),
 });
@@ -50,6 +51,7 @@ export const designationPatchSchema = z
     canCollect: z.boolean(),
     isConfidentialExempt: z.boolean(),
     canViewFunds: z.boolean(),
+    canViewIncome: z.boolean(),
     maxMembers,
     isActive: z.boolean(),
   })
