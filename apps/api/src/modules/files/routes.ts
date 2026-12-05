@@ -33,6 +33,14 @@ async function assertCanView(req: Request, file: StoredFile) {
   if (proofOf && (await canViewRequest(ay.id, { userId, perms }, proofOf.fundRequest))) return;
   const releaseOf = await prisma.fundRequest.findFirst({ where: { releaseFileId: file.id }, include: { fund: true } });
   if (releaseOf && (await canViewRequest(ay.id, { userId, perms }, releaseOf))) return;
+  // a receipt or deed for other income: whoever may see the income list (and that fund)
+  const incomeOf = await prisma.otherIncome.findFirst({ where: { fileId: file.id } });
+  if (incomeOf) {
+    const fund = await prisma.fund.findUnique({ where: { id: incomeOf.fundId } });
+    const seesIncome = perms.includes('manage') || perms.includes('collect') || perms.includes('view_funds');
+    if (seesIncome && (!fund?.isConfidential || perms.includes('view_confidential'))) return;
+    throw notFound('File not found.');
+  }
   if (links.length === 0 && !proofOf && !releaseOf) {
     const isLogo = await prisma.aySetting.count({ where: { academicYearId: ay.id, OR: [{ logoFileId: file.id }, { receiptLogoFileId: file.id }] } });
     if (isLogo || file.uploadedById === userId) return;

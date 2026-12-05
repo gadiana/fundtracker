@@ -32,7 +32,7 @@ describe('academic year management', () => {
     expect(res.body.label).toBe('2027-2028');
     const entry = res.body.me.academicYears.find((a: { label: string }) => a.label === '2027-2028');
     expect(entry).toMatchObject({ needsSetup: true, hasAdviser: false, isCurrent: false, membership: null });
-    expect(await prisma.ayCounter.count({ where: { academicYearId: res.body.id } })).toBe(2);
+    expect(await prisma.ayCounter.count({ where: { academicYearId: res.body.id } })).toBe(3);
 
     expect((await adviser.post('/ays', { startYear: 2027 })).body.error.code).toBe('DUPLICATE');
   });

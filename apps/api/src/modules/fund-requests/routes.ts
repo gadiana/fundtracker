@@ -18,6 +18,7 @@ import {
   settlementSchema,
 } from '@sft/shared';
 import { prisma } from '../../db';
+import { accountFor, recordMovement } from '../../lib/accounts';
 import { writeAudit } from '../../lib/audit';
 import { visibleFundsWhere } from '../../lib/confidential';
 import { badRequest, conflict, forbidden, notFound, uuidParam } from '../../lib/http';
@@ -818,6 +819,7 @@ fundRequestsRouter.post('/:id/release', requireOpenAy, async (req, res) => {
     if (!awaitingRelease(r)) {
       throw conflict('NOTHING_TO_RELEASE', r.releasedAt ? `The cash for ${r.requestNo} was already released.` : `${r.requestNo} has no cash to release.`);
     }
+    const account = await accountFor(tx, ay.id, body.accountId);
     const [fileId] = body.attachmentId ? await claimFiles(tx, ay.id, actor.id!, [body.attachmentId]) : [];
     if (
       fileId &&
@@ -825,6 +827,16 @@ fundRequestsRouter.post('/:id/release', requireOpenAy, async (req, res) => {
     ) {
       throw badRequest('ALREADY_ATTACHED', 'That photo already belongs to another request.');
     }
+    // the cash leaves the account it was taken from
+    await recordMovement(tx, {
+      academicYearId: ay.id,
+      accountId: account.id,
+      kind: 'release',
+      amount: -r.amountRequested,
+      label: `Cash released for ${r.requestNo} to ${r.requestorName}`,
+      fundRequestId: r.id,
+      actor,
+    });
     const updated = await tx.fundRequest.update({
       where: { id: r.id },
       data: {
@@ -851,6 +863,7 @@ fundRequestsRouter.post('/:id/release', requireOpenAy, async (req, res) => {
         requestNo: r.requestNo,
         amount: Number(r.amountRequested),
         method: body.method,
+        account: account.name,
         reference: body.reference ?? null,
         note: body.note ?? null,
         proof: Boolean(fileId),
@@ -886,6 +899,7 @@ fundRequestsRouter.post('/:id/settle', requireOpenAy, async (req, res) => {
     if (r.status !== 'settlement_due' || !latest?.settlementKind || latest.settledAt) {
       throw conflict('NOTHING_TO_SETTLE', 'There is nothing to settle on this request.');
     }
+    const account = await accountFor(tx, ay.id, body.accountId);
     const [fileId] = body.attachmentId ? await claimFiles(tx, ay.id, actor.id!, [body.attachmentId]) : [];
     if (
       fileId &&
@@ -893,6 +907,18 @@ fundRequestsRouter.post('/:id/settle', requireOpenAy, async (req, res) => {
     ) {
       throw badRequest('ALREADY_ATTACHED', 'That photo already belongs to another request.');
     }
+    // the change comes into an account, or the reimbursement is paid out of one
+    const returned = latest.settlementKind === 'return';
+    await recordMovement(tx, {
+      academicYearId: ay.id,
+      accountId: account.id,
+      kind: returned ? 'returned_change' : 'reimbursement',
+      amount: returned ? latest.settlementAmount! : -latest.settlementAmount!,
+      label: `${returned ? 'Change returned for' : 'Reimbursement paid for'} ${r.requestNo} – ${r.requestorName}`,
+      fundRequestId: r.id,
+      liquidationReceiptId: latest.id,
+      actor,
+    });
     const settledAt = new Date();
     await tx.liquidationReceipt.update({
       where: { id: latest.id },
@@ -918,6 +944,7 @@ fundRequestsRouter.post('/:id/settle', requireOpenAy, async (req, res) => {
         requestNo: r.requestNo,
         settlement: latest.settlementKind,
         amount: Number(latest.settlementAmount),
+        account: account.name,
         note: body.note ?? null,
         proof: Boolean(fileId),
       },

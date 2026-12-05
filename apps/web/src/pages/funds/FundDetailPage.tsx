@@ -18,6 +18,7 @@ const ENTRY: Record<LedgerEntry['entryType'], { label: string; tone: 'green' | '
   collection: { label: 'Collection', tone: 'green' },
   usage: { label: 'Fund use', tone: 'red' },
   carry_over: { label: 'Carry-over', tone: 'blue' },
+  income: { label: 'Other income', tone: 'green' },
   adjustment: { label: 'Adjustment', tone: 'amber' },
   void: { label: 'Void', tone: 'gray' },
 };

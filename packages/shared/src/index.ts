@@ -14,3 +14,4 @@ export * from './schemas/payments';
 export * from './schemas/fund-requests';
 export * from './notifications';
 export * from './reports';
+export * from './schemas/money-accounts';

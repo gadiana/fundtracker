@@ -10,6 +10,7 @@ import { useToast } from '../../components/Toast';
 import { Alert, Badge, Button, Card, Field, Input, RadioCards, Select, Spinner, cx } from '../../components/ui';
 import { api, describeError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { AccountSelect } from '../../components/AccountSelect';
 import { formatDate, formatDateTime, formatMoney } from '../../lib/format';
 import type { ApproverProgress, AttachedFile, CashRelease, FundRequestOptions, FundRequestView, Liquidation, Settlement } from '../../lib/types';
 import { REQUEST_STATUS_TONE } from './RequestsPage';
@@ -41,6 +42,8 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
   const [proof, setProof] = useState<AttachedFile[]>([]);
   const [releaseMethod, setReleaseMethod] = useState<ReleaseMethod>('cash');
   const [releaseRef, setReleaseRef] = useState('');
+  // the cash box, bank or GCash the money left (release, reimbursement) or went back into (change)
+  const [accountId, setAccountId] = useState('');
   const [params, setParams] = useSearchParams();
 
   // "Mark as reimbursed" on the Reimbursements page opens the settlement dialog right away
@@ -51,6 +54,7 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
     const last = data.request.liquidations.at(-1);
     if (params.get('settle') === '1' && data.viewer.canSettle && last?.status === 'approved' && last.settlement) {
       setProof([]);
+      setAccountId('');
       setAction('settle');
     }
     if (params.get('release') === '1' && data.viewer.canRelease) openRelease();
@@ -61,6 +65,7 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
     setProof([]);
     setReleaseMethod('cash');
     setReleaseRef('');
+    setAccountId('');
     setAction('release');
   }
 
@@ -91,7 +96,7 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
       if (action === 'release') {
         await api(`${base}/release`, {
           method: 'POST',
-          body: { method: releaseMethod, reference: releaseRef.trim() || null, note: comment, attachmentId: proof[0]?.id ?? null },
+          body: { method: releaseMethod, reference: releaseRef.trim() || null, note: comment, accountId: accountId || null, attachmentId: proof[0]?.id ?? null },
         });
         toast(`Cash released to ${r.requestorName}. They can now liquidate it.`);
       }
@@ -107,7 +112,7 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
         toast(res.final ? `Receipt approved. ${formatMoney(charged)} was deducted from ${r.fund.name}.` : 'Your approval was recorded.');
       }
       if (action === 'settle') {
-        await api(`${base}/settle`, { method: 'POST', body: { note: comment, attachmentId: proof[0]?.id ?? null } });
+        await api(`${base}/settle`, { method: 'POST', body: { note: comment, accountId: accountId || null, attachmentId: proof[0]?.id ?? null } });
         toast(`${r.requestNo} is cleared.`);
       }
       if (action === 'revision') await api(`${base}/liquidations/${latest!.id}/revision`, { method: 'POST', body: { message: comment } });
@@ -272,6 +277,7 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
             <Button
               onClick={() => {
                 setProof([]);
+                setAccountId('');
                 setAction('settle');
               }}
             >
@@ -521,6 +527,7 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
                   />
                 </Field>
               </div>
+              <AccountSelect id="release-account" label="Paid from" value={accountId} onChange={setAccountId} />
               <div className="space-y-1.5">
                 <p className="text-sm font-medium text-slate-800">Signed acknowledgment (optional)</p>
                 <p className="text-xs text-slate-500">A photo of the slip {r.requestorName} signed on receiving the cash. It goes on the last page of the liquidation report.</p>
@@ -537,6 +544,12 @@ export function RequestDetailPage({ mode = 'request' }: { mode?: 'request' | 'li
           )}
           {action === 'settle' && (
             <div className="space-y-1.5">
+              <AccountSelect
+                id="settle-account"
+                label={settlement?.kind === 'reimburse' ? 'Paid from' : 'Put back into'}
+                value={accountId}
+                onChange={setAccountId}
+              />
               <p className="text-sm font-medium text-slate-800">Signed acknowledgment (optional)</p>
               <p className="text-xs text-slate-500">A photo of the slip the receiver signed. It goes on the last page of the liquidation report.</p>
               <FileUploader

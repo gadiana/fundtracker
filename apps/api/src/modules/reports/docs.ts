@@ -281,7 +281,7 @@ export async function usageReport(ctx: ReportContext, f: UsageFilter, scope: { a
 
 // ───────────────────────────── per-fund report ─────────────────────────────
 
-const LEDGER_LABELS: Record<string, string> = { collection: 'Collection', usage: 'Usage', carry_over: 'Carry-over', adjustment: 'Adjustment', void: 'Void' };
+const LEDGER_LABELS: Record<string, string> = { collection: 'Collection', usage: 'Usage', carry_over: 'Carry-over', income: 'Other income', adjustment: 'Adjustment', void: 'Void' };
 
 export async function fundReport(ctx: ReportContext, q: z.infer<typeof fundReportSchema>): Promise<ReportDoc> {
   const tz = ctx.settings.timezone;

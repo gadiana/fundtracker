@@ -11,6 +11,7 @@ import {
   totalBalance,
 } from '@sft/shared';
 import { prisma } from '../../db';
+import { accountFor, recordMovement, reverseMovements } from '../../lib/accounts';
 import { writeAudit } from '../../lib/audit';
 import { badRequest, conflict, notFound, uuidParam } from '../../lib/http';
 import { emailReceipt } from './email';
@@ -75,6 +76,7 @@ paymentsRouter.post('/', requireOpenAy, async (req, res) => {
     const split = new Map(allocations.map((a) => [a.chargeId, a.amount]));
     const balanceBefore = totalBalance(charges);
     const clearedAfter = charges.every((c) => !c.isMandatory || c.balance - (split.get(c.chargeId) ?? 0) === 0);
+    const account = await accountFor(tx, ay.id, body.accountId);
     const transactionNo = await nextTransactionNo(tx, ay.id, settings.timezone, now);
     const qr = await ensureQrToken(tx, ay.id, student.id);
 
@@ -101,6 +103,18 @@ paymentsRouter.post('/', requireOpenAy, async (req, res) => {
         qrUrl: verifyUrl(qr.token),
         notes: body.notes,
       },
+    });
+
+    // the cash goes into the cash box (or the account the collector chose)
+    await recordMovement(tx, {
+      academicYearId: ay.id,
+      accountId: account.id,
+      kind: 'collection',
+      amount: BigInt(body.amount),
+      label: `Payment ${transactionNo} – ${formatPersonName(student)}`,
+      paymentId: payment.id,
+      actor,
+      at: now,
     });
 
     for (const c of charges) {
@@ -250,6 +264,8 @@ paymentsRouter.post('/:id/void', requireAdviser, requireOpenAy, async (req, res)
         },
       });
     }
+    // and the money leaves the account it went into
+    await reverseMovements(tx, { paymentId: payment.id }, `Void of payment ${payment.transactionNo}: ${reason}`, actor);
     await writeAudit(tx, {
       ayId: ay.id,
       actor,
