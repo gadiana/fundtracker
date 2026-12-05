@@ -10,12 +10,14 @@ import {
   HandCoins,
   GraduationCap,
   History,
+  Landmark,
   LayoutDashboard,
   Lock,
   LogOut,
   Menu,
   Monitor,
   Moon,
+  PiggyBank,
   Printer,
   ReceiptText,
   ScrollText,
@@ -46,7 +48,8 @@ interface NavItem {
   to: string;
   label: string;
   icon: typeof LayoutDashboard;
-  permission?: Permission;
+  /** shown to anyone with one of these */
+  permission?: Permission | Permission[];
 }
 
 const NAV: { label?: string; items: NavItem[] }[] = [
@@ -59,6 +62,8 @@ const NAV: { label?: string; items: NavItem[] }[] = [
       { to: '/requests', label: 'Fund requests', icon: FileText },
       { to: '/liquidations', label: 'Liquidations', icon: ReceiptText },
       { to: '/reimbursements', label: 'Reimbursements', icon: HandCoins },
+      { to: '/income', label: 'Other income', icon: PiggyBank, permission: ['manage', 'collect', 'view_funds'] },
+      { to: '/accounts', label: 'Cash & accounts', icon: Landmark, permission: ['manage', 'collect'] },
     ],
   },
   {
@@ -247,7 +252,7 @@ export function AppShell() {
   }, [drawerOpen]);
 
   const groups = [
-    ...NAV.map((g) => ({ ...g, items: isActiveMember ? g.items.filter((i) => !i.permission || can(i.permission)) : [] })),
+    ...NAV.map((g) => ({ ...g, items: isActiveMember ? g.items.filter((i) => !i.permission || [i.permission].flat().some((p) => can(p))) : [] })),
   ].filter((g) => g.items.length);
   const showPage = isActiveMember || ALWAYS_OPEN.includes(location.pathname);
   // an AY that requires two-factor sign-in shows only the setup until it's done (the API refuses the rest)

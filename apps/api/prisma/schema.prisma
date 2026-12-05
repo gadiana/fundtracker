@@ -118,6 +118,7 @@ enum LedgerEntryType {
   collection
   usage
   carry_over
+  income
   adjustment
   void
 
@@ -1054,6 +1055,8 @@ model FundLedger {
   reversesEntryId      String?         @unique @map("reverses_entry_id") @db.Uuid
   sourceAcademicYearId String?         @map("source_academic_year_id") @db.Uuid
   sourceFundId         String?         @map("source_fund_id") @db.Uuid
+  /// set on "income" entries (and their voids): the other income it records
+  otherIncomeId        String?         @map("other_income_id") @db.Uuid
   createdById          String?         @map("created_by") @db.Uuid
   createdByName        String          @map("created_by_name")
   createdByDesignation String?         @map("created_by_designation")
@@ -1070,6 +1073,132 @@ model FundLedger {
 
   @@index([fundId, createdAt])
   @@map("fund_ledger")
+}
+
+// ─────────────────── Other income and money accounts ───────────────────
+// Foreign keys, checks and the append-only rules live in the migration SQL.
+
+enum IncomeSource {
+  donation
+  sponsorship
+  fundraising
+  subsidy
+  other
+
+  @@map("income_source")
+}
+
+enum MoneyAccountKind {
+  cash
+  bank
+  ewallet
+
+  @@map("money_account_kind")
+}
+
+enum AccountMovementKind {
+  opening
+  collection
+  income
+  release
+  returned_change
+  reimbursement
+  transfer
+  count_adjustment
+  void
+
+  @@map("account_movement_kind")
+}
+
+/// Where the organization's money physically is: the cash box, a bank account, GCash...
+model MoneyAccount {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  academicYearId String           @map("academic_year_id") @db.Uuid
+  name           String           @db.VarChar(60)
+  kind           MoneyAccountKind
+  details        String?          @db.VarChar(120)
+  isDefault      Boolean          @default(false) @map("is_default")
+  isActive       Boolean          @default(true) @map("is_active")
+  sortOrder      Int              @default(0) @map("sort_order")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([id, academicYearId])
+  @@unique([academicYearId, name])
+  @@map("money_accounts")
+}
+
+/// Money from outside student fees: donations, sponsorships, fundraising sales, subsidies.
+model OtherIncome {
+  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  academicYearId        String        @map("academic_year_id") @db.Uuid
+  incomeNo              String        @map("income_no") @db.VarChar(20)
+  fundId                String        @map("fund_id") @db.Uuid
+  accountId             String        @map("account_id") @db.Uuid
+  source                IncomeSource
+  payerName             String        @map("payer_name") @db.VarChar(150)
+  description           String        @db.VarChar(300)
+  reference             String?       @db.VarChar(60)
+  amount                BigInt
+  receivedAt            DateTime      @map("received_at") @db.Timestamptz(6)
+  fileId                String?       @map("file_id") @db.Uuid
+  status                PaymentStatus @default(posted)
+  recordedById          String        @map("recorded_by") @db.Uuid
+  recordedByName        String        @map("recorded_by_name")
+  recordedByDesignation String?       @map("recorded_by_designation")
+  voidedAt              DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedById            String?       @map("voided_by") @db.Uuid
+  voidedByName          String?       @map("voided_by_name")
+  voidReason            String?       @map("void_reason")
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([id, academicYearId])
+  @@unique([academicYearId, incomeNo])
+  @@map("other_incomes")
+}
+
+/// Every peso into or out of a money account. Never edited: mistakes are reversed by a "void".
+model AccountMovement {
+  id                   String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  academicYearId       String              @map("academic_year_id") @db.Uuid
+  accountId            String              @map("account_id") @db.Uuid
+  kind                 AccountMovementKind
+  amount               BigInt
+  label                String
+  paymentId            String?             @map("payment_id") @db.Uuid
+  otherIncomeId        String?             @map("other_income_id") @db.Uuid
+  fundRequestId        String?             @map("fund_request_id") @db.Uuid
+  liquidationReceiptId String?             @map("liquidation_receipt_id") @db.Uuid
+  transferId           String?             @map("transfer_id") @db.Uuid
+  cashCountId          String?             @map("cash_count_id") @db.Uuid
+  reversesMovementId   String?             @unique(map: "ux_movement_reversed_once") @map("reverses_movement_id") @db.Uuid
+  createdById          String?             @map("created_by") @db.Uuid
+  createdByName        String              @map("created_by_name")
+  createdByDesignation String?             @map("created_by_designation")
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([accountId, createdAt])
+  @@index([fundRequestId])
+  @@map("account_movements")
+}
+
+/// The treasurer counted what is really in an account and compared it with the books.
+model CashCount {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  academicYearId       String   @map("academic_year_id") @db.Uuid
+  accountId            String   @map("account_id") @db.Uuid
+  expected             BigInt
+  counted              BigInt
+  difference           BigInt
+  adjusted             Boolean
+  note                 String?
+  countedById          String   @map("counted_by") @db.Uuid
+  countedByName        String   @map("counted_by_name")
+  countedByDesignation String?  @map("counted_by_designation")
+  countedAt            DateTime @default(now()) @map("counted_at") @db.Timestamptz(6)
+
+  @@unique([id, academicYearId])
+  @@index([accountId, countedAt(sort: Desc)])
+  @@map("cash_counts")
 }
 
 // ─────────────────── Notifications, email, audit ───────────────────

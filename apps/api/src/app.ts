@@ -14,6 +14,8 @@ import { authRouter } from './modules/auth/routes';
 import { aysRouter } from './modules/ays/routes';
 import { filesRouter, uploadsRouter } from './modules/files/routes';
 import { fundRequestsRouter } from './modules/fund-requests/routes';
+import { accountsRouter } from './modules/money/accounts';
+import { incomeRouter } from './modules/money/income';
 import { fundsRouter } from './modules/funds/routes';
 import { membersRouter } from './modules/members/routes';
 import { notificationsRouter } from './modules/notifications/routes';
@@ -100,6 +102,8 @@ export function createApp() {
   app.use('/api/files', filesRouter);
   app.use('/api/uploads', uploadsRouter);
   app.use('/api/fund-requests', fundRequestsRouter);
+  app.use('/api/income', incomeRouter);
+  app.use('/api/accounts', accountsRouter);
   app.use('/api/funds', fundsRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api/students/import', importRouter);

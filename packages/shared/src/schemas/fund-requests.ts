@@ -115,6 +115,8 @@ export const liquidationApproveSchema = z
 /** The treasurer (or adviser) records that the excess was reimbursed or the change returned. */
 export const settlementSchema = z.object({
   note: optionalNote(500),
+  /** the account the change went into, or the reimbursement came from; the default one when left out */
+  accountId: z.string().uuid().nullish(),
   /** photo of the signed acknowledgment, optional */
   attachmentId: z.string().uuid().nullish(),
 });
@@ -123,6 +125,8 @@ export type SettlementInput = z.input<typeof settlementSchema>;
 /** The treasurer (or adviser) hands the cash advance to the requestor. */
 export const releaseSchema = z.object({
   method: z.enum(RELEASE_METHODS, { error: 'Choose how the money was given' }),
+  /** the account the cash came from; the default account (cash box) when left out */
+  accountId: z.string().uuid().nullish(),
   /** GCash or bank reference number */
   reference: optionalNote(60),
   note: optionalNote(500),

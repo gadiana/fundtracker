@@ -8,6 +8,8 @@ export const paymentCreateSchema = z.object({
   idempotencyKey: z.string().uuid(),
   studentId: z.string().uuid(),
   amount: centavos,
+  /** where the cash was put; the default account (cash box) when left out */
+  accountId: z.string().uuid().nullish(),
   allocations: z
     .array(z.object({ chargeId: z.string().uuid(), amount: centavos }))
     .max(50)

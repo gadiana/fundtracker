@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, RotateCcw, Search, Wallet } from 'lucide-react';
 import { allocateByPriority, allocationProblems, totalBalance, type Allocation } from '@sft/shared';
+import { AccountSelect } from '../components/AccountSelect';
 import { ClearanceBadge } from '../components/ChargesCard';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConfirmPlacementDialog } from '../components/ConfirmPlacementDialog';
@@ -104,6 +105,7 @@ function PaymentPanel({ studentId }: { studentId: string }) {
   const [split, setSplit] = useState<Record<string, number | null>>({});
   const [edited, setEdited] = useState(false);
   const [notes, setNotes] = useState('');
+  const [accountId, setAccountId] = useState('');
   const [key, setKey] = useState(uuid);
   const [confirming, setConfirming] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -149,11 +151,12 @@ function PaymentPanel({ studentId }: { studentId: string }) {
     try {
       const res = await api<{ receipt: Receipt; emailedTo: string | null }>('/payments', {
         method: 'POST',
-        body: { idempotencyKey: key, studentId, amount, allocations: mode === 'priority_only' ? undefined : allocations, notes: notes || null },
+        body: { idempotencyKey: key, studentId, amount, allocations: mode === 'priority_only' ? undefined : allocations, notes: notes || null, accountId: accountId || null },
       });
       setKey(uuid());
       await queryClient.invalidateQueries({ queryKey: ['students', ay?.id] });
       await queryClient.invalidateQueries({ queryKey: ['funds', ay?.id] });
+      await queryClient.invalidateQueries({ queryKey: ['accounts', ay?.id] });
       if (res.emailedTo) toast(`Receipt emailed to ${res.emailedTo}.`);
       navigate(`/receipts/${res.receipt.id}`);
     } catch (err) {
@@ -255,6 +258,7 @@ function PaymentPanel({ studentId }: { studentId: string }) {
           <Field label="Note" htmlFor="pay-notes" optional>
             <Textarea id="pay-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. paid in coins" />
           </Field>
+          <AccountSelect id="pay-account" label="Received into" value={accountId} onChange={setAccountId} />
 
           <div className="flex justify-end">
             <Button size="lg" onClick={() => setConfirming(true)} disabled={!ready || ay?.status === 'closed'}>

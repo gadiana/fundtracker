@@ -46,6 +46,8 @@ const AttachmentViewerPage = page(() => import('./pages/requests/AttachmentViewe
 const LiquidationDetailPage = page(() => import('./pages/requests/RequestDetailPage'), 'LiquidationDetailPage');
 const LiquidationsPage = page(() => import('./pages/requests/LiquidationsPage'), 'LiquidationsPage');
 const ReimbursementsPage = page(() => import('./pages/requests/ReimbursementsPage'), 'ReimbursementsPage');
+const IncomePage = page(() => import('./pages/money/IncomePage'), 'IncomePage');
+const AccountsPage = page(() => import('./pages/money/AccountsPage'), 'AccountsPage');
 const NewRequestPage = page(() => import('./pages/requests/NewRequestPage'), 'NewRequestPage');
 const RequestDetailPage = page(() => import('./pages/requests/RequestDetailPage'), 'RequestDetailPage');
 const RequestsPage = page(() => import('./pages/requests/RequestsPage'), 'RequestsPage');
@@ -75,9 +77,9 @@ function GuestOnly({ children }: { children: ReactNode }) {
 }
 
 /** The UI hides what you can't use; the API enforces it regardless. */
-function RequirePermission({ permission, children }: { permission: Permission; children: ReactNode }) {
+function RequirePermission({ permission, children }: { permission: Permission | Permission[]; children: ReactNode }) {
   const { can } = useAuth();
-  if (!can(permission)) {
+  if (![permission].flat().some((p) => can(p))) {
     return (
       <Card>
         <EmptyState icon={ShieldAlert} title="You don't have access to this page" body={permission === 'manage' ? 'Only the adviser can open it.' : 'Your position doesn’t include this. Ask the adviser if you need it.'} />
@@ -129,6 +131,8 @@ const router = createBrowserRouter([
       { path: 'liquidations', element: <LiquidationsPage /> },
       { path: 'liquidations/:id', element: <LiquidationDetailPage /> },
       { path: 'reimbursements', element: <ReimbursementsPage /> },
+      { path: 'income', element: <RequirePermission permission={['manage', 'collect', 'view_funds']}><IncomePage /></RequirePermission> },
+      { path: 'accounts', element: <RequirePermission permission={['manage', 'collect']}><AccountsPage /></RequirePermission> },
       { path: 'funds', element: <RequirePermission permission="view_funds"><FundsPage /></RequirePermission> },
       { path: 'funds/:id', element: <RequirePermission permission="view_funds"><FundDetailPage /></RequirePermission> },
       { path: 'students', element: <RequirePermission permission="collect"><StudentsPage /></RequirePermission> },

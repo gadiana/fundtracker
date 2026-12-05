@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { AcademicYear, Prisma, PrismaClient } from '@prisma/client';
 import { formatPersonName, type CopyOptions } from '@sft/shared';
 import { prisma } from '../../db';
+import { defaultAccount, recordMovement } from '../../lib/accounts';
 import { writeAudit, type Actor } from '../../lib/audit';
 import { randomToken } from '../../lib/crypto';
 import { COUNTER_KEYS, DEFAULT_DESIGNATIONS, defaultPrivacyConsent } from '../../lib/defaults';
@@ -409,6 +410,7 @@ export async function runSetup(input: {
       }
 
       if (options.carryOver && src) {
+        let carried = 0n;
         for (const f of src.funds) {
           const balance = src.balances.get(f.id)?.balance ?? 0n;
           const newFundId = fundMap.get(f.id);
@@ -429,6 +431,18 @@ export async function runSetup(input: {
           });
           summary.carryOver.entries++;
           summary.carryOver.total += Number(balance);
+          carried += balance;
+        }
+        // the money carried over is still in hand: it opens the new year's cash box
+        if (carried > 0n) {
+          await recordMovement(tx, {
+            academicYearId: T,
+            accountId: (await defaultAccount(tx, T)).id,
+            kind: 'opening',
+            amount: carried,
+            label: `Carried over from AY ${source!.label}`,
+            actor,
+          });
         }
       }
 

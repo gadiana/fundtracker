@@ -505,6 +505,24 @@ function describeOne(r: AuditLog, names: Map<string, string>): Described {
           return say(`changed fund request ${no}`);
       }
     }
+    case 'other_income': {
+      const no = pick('incomeNo') || 'other income';
+      if (r.action === 'void') return say(`voided other income ${no}`, after.reason ? [`Reason: ${show('', after.reason)}`] : []);
+      return say(`recorded other income ${no}: ${peso(after.amount)} from ${show('', after.payer)} into ${show('', after.fund)}`, [
+        `For: ${show('', after.description)}`,
+        `Kept in: ${show('', after.account)}`,
+      ]);
+    }
+    case 'account_transfer':
+      return say(`moved ${peso(after.amount)} from ${show('', after.from)} to ${show('', after.to)}`, after.note ? [`Note: ${show('', after.note)}`] : []);
+    case 'cash_count': {
+      const diff = Number(after.difference ?? 0);
+      return say(`counted ${show('', after.account)}: ${peso(after.counted)}`, [
+        `Recorded balance: ${peso(after.expected)}`,
+        diff === 0 ? 'No difference' : `${diff < 0 ? 'Short' : 'Over'} by ${peso(Math.abs(diff))}${after.adjusted ? ' (recorded)' : ''}`,
+        ...(after.note ? [`Note: ${show('', after.note)}`] : []),
+      ]);
+    }
     case 'liquidation_receipt': {
       const no = pick('requestNo') || 'a fund request';
       switch (r.action) {

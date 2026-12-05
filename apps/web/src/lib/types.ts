@@ -1,9 +1,12 @@
 import type {
+  AccountMovementKind,
   AppRole,
   EventDefinition,
   EventTemplate,
   FundRequestKind,
+  IncomeSource,
   MembershipStatus,
+  MoneyAccountKind,
   PasswordPolicy,
   Permission,
   ReleaseMethod,
@@ -449,7 +452,7 @@ export interface ChargeSync {
 
 export interface LedgerEntry {
   id: string;
-  entryType: 'collection' | 'usage' | 'carry_over' | 'adjustment' | 'void';
+  entryType: 'collection' | 'usage' | 'carry_over' | 'income' | 'adjustment' | 'void';
   amount: number;
   balanceAfter: number;
   label: string;
@@ -727,4 +730,77 @@ export interface FundRequestOptions {
   requireLiquidationAttachment: boolean;
   uploadAllowedMime: string[];
   uploadMaxBytes: number;
+}
+
+export interface OtherIncomeRow {
+  id: string;
+  incomeNo: string;
+  source: IncomeSource;
+  sourceLabel: string;
+  payerName: string;
+  description: string;
+  reference: string | null;
+  amount: number;
+  receivedAt: string;
+  fund: { id: string; name: string; isConfidential: boolean } | null;
+  account: { id: string; name: string } | null;
+  file: { id: string; name: string; mimeType: string; sizeBytes: number; url: string } | null;
+  status: 'posted' | 'voided';
+  recordedByName: string;
+  recordedByDesignation: string | null;
+  createdAt: string;
+  voidedAt: string | null;
+  voidedByName: string | null;
+  voidReason: string | null;
+}
+
+export interface AccountOption {
+  id: string;
+  name: string;
+  kind: MoneyAccountKind;
+  isDefault: boolean;
+}
+
+export interface MoneyAccountView extends AccountOption {
+  kindLabel: string;
+  details: string | null;
+  isActive: boolean;
+  balance: number;
+  lastCount: { countedAt: string; counted: number; difference: number; countedByName: string } | null;
+}
+
+export interface Reconciliation {
+  books: number;
+  heldByOfficers: number;
+  owedToOfficers: number;
+  expected: number;
+  accounts: number;
+  difference: number;
+  fundAdjustments: number;
+  countDifferences: number;
+}
+
+export interface AccountMovementRow {
+  id: string;
+  kind: AccountMovementKind;
+  amount: number;
+  balanceAfter: number;
+  label: string;
+  createdAt: string;
+  createdByName: string;
+  fundRequestId: string | null;
+  paymentId: string | null;
+  otherIncomeId: string | null;
+  transferId: string | null;
+}
+
+export interface CashCountRow {
+  id: string;
+  countedAt: string;
+  expected: number;
+  counted: number;
+  difference: number;
+  adjusted: boolean;
+  note: string | null;
+  countedByName: string;
 }

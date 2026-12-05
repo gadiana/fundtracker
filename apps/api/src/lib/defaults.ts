@@ -1,6 +1,6 @@
 /** Starting values for a brand-new academic year (used by the seed and "Start fresh"). */
 
-export const COUNTER_KEYS = ['receipt', 'fund_request'] as const;
+export const COUNTER_KEYS = ['receipt', 'fund_request', 'other_income'] as const;
 
 // The adviser can rename these and change what each position may do in Settings.
 export const DEFAULT_DESIGNATIONS = [
