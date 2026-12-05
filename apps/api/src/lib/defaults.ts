@@ -4,13 +4,13 @@ export const COUNTER_KEYS = ['receipt', 'fund_request', 'other_income'] as const
 
 // The adviser can rename these and change what each position may do in Settings.
 export const DEFAULT_DESIGNATIONS = [
-  { name: 'President', canFileRequests: true, canCollect: false, isConfidentialExempt: false, canViewFunds: true, maxMembers: 1, seatsLocked: true },
-  { name: 'Vice President', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, maxMembers: 1, seatsLocked: true },
-  { name: 'Secretary', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, maxMembers: 1 },
-  { name: 'Treasurer', canFileRequests: true, canCollect: true, isConfidentialExempt: false, canViewFunds: true, maxMembers: 1 },
-  { name: 'Auditor', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, maxMembers: 1 },
-  { name: 'Finance Officer', canFileRequests: true, canCollect: false, isConfidentialExempt: false, canViewFunds: true, maxMembers: 1 },
-  { name: 'Collector', canFileRequests: false, canCollect: true, isConfidentialExempt: false, canViewFunds: true, maxMembers: 1 },
+  { name: 'President', canFileRequests: true, canCollect: false, isConfidentialExempt: false, canViewFunds: true, canViewIncome: true, maxMembers: 1, seatsLocked: true },
+  { name: 'Vice President', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, canViewIncome: false, maxMembers: 1, seatsLocked: true },
+  { name: 'Secretary', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, canViewIncome: false, maxMembers: 1 },
+  { name: 'Treasurer', canFileRequests: true, canCollect: true, isConfidentialExempt: false, canViewFunds: true, canViewIncome: true, maxMembers: 1 },
+  { name: 'Auditor', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, canViewIncome: true, maxMembers: 1 },
+  { name: 'Finance Officer', canFileRequests: true, canCollect: false, isConfidentialExempt: false, canViewFunds: true, canViewIncome: true, maxMembers: 1 },
+  { name: 'Collector', canFileRequests: false, canCollect: true, isConfidentialExempt: false, canViewFunds: true, canViewIncome: true, maxMembers: 1 },
 ];
 
 export function defaultPrivacyConsent(orgName = 'the organization') {

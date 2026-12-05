@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { applicableCountSchema, fundCreateSchema, fundReorderSchema, fundUpdateSchema, ledgerAdjustmentSchema } from '@sft/shared';
 import { prisma } from '../../db';
 import { writeAudit } from '../../lib/audit';
-import { canSeeConfidential, visibleFundsWhere } from '../../lib/confidential';
+import { canSeeConfidential, incomeLabelMasker, visibleFundsWhere } from '../../lib/confidential';
 import { badRequest, conflict, notFound, uuidParam } from '../../lib/http';
 import { requireAuth } from '../../middleware/auth';
 import { ayContext, ctxOf, requireAdviser, requireMember, requireOpenAy, requirePermission } from '../../middleware/ay';
@@ -89,6 +89,7 @@ fundsRouter.get('/:id/ledger', requirePermission('view_funds'), async (req, res)
     include: { payment: { select: { transactionNo: true, studentNameSnapshot: true } }, reversesEntry: { select: { label: true } } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
+  const mask = await incomeLabelMasker(ctxOf(req).perms, entries.map((e) => e.otherIncomeId));
   let running = 0;
   res.json({
     items: entries.map((e) => {
@@ -98,10 +99,10 @@ fundsRouter.get('/:id/ledger', requirePermission('view_funds'), async (req, res)
         entryType: e.entryType,
         amount: Number(e.amount),
         balanceAfter: running,
-        label: e.label,
+        label: mask(e.otherIncomeId, e.label, e.entryType === 'void'),
         transactionNo: e.payment?.transactionNo ?? null,
         studentName: e.payment?.studentNameSnapshot ?? null,
-        reverses: e.reversesEntry?.label ?? null,
+        reverses: e.reversesEntry ? mask(e.otherIncomeId, e.reversesEntry.label) : null,
         createdByName: e.createdByName,
         createdByDesignation: e.createdByDesignation,
         createdAt: e.createdAt,

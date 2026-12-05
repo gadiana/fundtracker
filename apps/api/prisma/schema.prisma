@@ -351,6 +351,8 @@ model Designation {
   isConfidentialExempt Boolean @default(false) @map("is_confidential_exempt")
   /// may open the Funds page and see fund balances (the adviser always can)
   canViewFunds         Boolean @default(true) @map("can_view_funds")
+  /// may open the Other income page and see donations, sponsorships and sales (the adviser always can)
+  canViewIncome        Boolean @default(false) @map("can_view_income")
   /// how many active members may hold this position at once; null = no limit
   maxMembers           Int?    @map("max_members")
   /// the limit is fixed at 1 and can't be changed (President, Vice President)
@@ -1140,6 +1142,8 @@ model OtherIncome {
   reference             String?       @db.VarChar(60)
   amount                BigInt
   receivedAt            DateTime      @map("received_at") @db.Timestamptz(6)
+  /// only the adviser and positions that see confidential funds see its details
+  isConfidential        Boolean       @default(false) @map("is_confidential")
   fileId                String?       @map("file_id") @db.Uuid
   status                PaymentStatus @default(posted)
   recordedById          String        @map("recorded_by") @db.Uuid

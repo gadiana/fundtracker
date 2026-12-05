@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Paperclip, PiggyBank, Plus } from 'lucide-react';
+import { Lock, Paperclip, PiggyBank, Plus } from 'lucide-react';
 import { INCOME_SOURCE_LABELS, INCOME_SOURCES, type IncomeSource } from '@sft/shared';
 import { AccountSelect } from '../../components/AccountSelect';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { FileUploader } from '../../components/FileUploader';
 import { MoneyInput } from '../../components/MoneyInput';
 import { useToast } from '../../components/Toast';
-import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, Spinner, cx } from '../../components/ui';
+import { Badge, Button, Card, Checkbox, EmptyState, Field, Input, PageHeader, Select, Spinner, cx } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDate, formatMoney } from '../../lib/format';
@@ -34,12 +34,15 @@ export function IncomePage() {
   const toast = useToast();
   const [source, setSource] = useState<'' | IncomeSource>('');
   const key = ['income', ay?.id, source];
-  const list = useQuery({ queryKey: key, queryFn: () => api<{ items: OtherIncomeRow[]; total: number }>(`/income${source ? `?source=${source}` : ''}`) });
+  const list = useQuery({ queryKey: key, queryFn: () => api<{ items: OtherIncomeRow[]; total: number; hidden: number }>(`/income${source ? `?source=${source}` : ''}`) });
   const open = ay?.status === 'open';
   const canRecord = open && (can('manage') || can('collect'));
   const canVoid = open && can('manage');
+  /** who records income and may see confidential records can also mark one confidential or not */
+  const canMark = canRecord && can('view_confidential');
   const [recording, setRecording] = useState(false);
   const [voiding, setVoiding] = useState<OtherIncomeRow | null>(null);
+  const [marking, setMarking] = useState<OtherIncomeRow | null>(null);
 
   const refresh = () =>
     Promise.all([
@@ -83,6 +86,13 @@ export function IncomePage() {
         )}
       </div>
 
+      {Boolean(list.data?.hidden) && (
+        <p className="mb-3 flex items-center gap-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          <Lock className="size-3.5 shrink-0" aria-hidden />
+          {list.data!.hidden} confidential record{list.data!.hidden === 1 ? ' is' : 's are'} not shown and not in the total. Only the adviser and positions that see confidential income can see {list.data!.hidden === 1 ? 'it' : 'them'}.
+        </p>
+      )}
+
       <Card>
         {list.isLoading ? (
           <div className="p-6 text-center">
@@ -102,6 +112,11 @@ export function IncomePage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs text-slate-500">{i.incomeNo}</span>
                     <Badge tone="green">{i.sourceLabel}</Badge>
+                    {i.isConfidential && (
+                      <Badge tone="amber">
+                        <Lock className="size-3" aria-hidden /> Confidential
+                      </Badge>
+                    )}
                     {i.status === 'voided' && <Badge tone="red">Voided</Badge>}
                     <span className={cx('text-sm font-medium text-slate-900', i.status === 'voided' && 'line-through')}>{i.payerName}</span>
                   </div>
@@ -126,6 +141,11 @@ export function IncomePage() {
                   <span className={cx('text-sm font-semibold tabular-nums', i.status === 'voided' ? 'text-slate-400 line-through' : 'text-emerald-700')}>
                     +{formatMoney(i.amount)}
                   </span>
+                  {canMark && !i.fund?.isConfidential && (
+                    <Button size="sm" variant="ghost" onClick={() => setMarking(i)}>
+                      {i.isConfidential ? 'Make visible' : 'Make confidential'}
+                    </Button>
+                  )}
                   {canVoid && i.status === 'posted' && (
                     <Button size="sm" variant="secondary" onClick={() => setVoiding(i)}>
                       Void
@@ -144,6 +164,24 @@ export function IncomePage() {
         onDone={async (r) => {
           await refresh();
           toast(`${r.incomeNo} recorded: ${formatMoney(r.amount)} into ${r.fund?.name}.`);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(marking)}
+        title={marking ? (marking.isConfidential ? `Make ${marking.incomeNo} visible?` : `Make ${marking.incomeNo} confidential?`) : ''}
+        description={
+          marking &&
+          (marking.isConfidential
+            ? 'Everyone who may see other income will see who gave it, what it is for and its receipt.'
+            : 'Only the adviser and positions that see confidential income will see its details. Others see “Confidential income” in fund and account histories, and it leaves their total.')
+        }
+        confirmLabel={marking?.isConfidential ? 'Make visible' : 'Make confidential'}
+        onClose={() => setMarking(null)}
+        onConfirm={async () => {
+          await api(`/income/${marking!.id}`, { method: 'PATCH', body: { isConfidential: !marking!.isConfidential } });
+          await refresh();
+          toast(`${marking!.incomeNo} is now ${marking!.isConfidential ? 'visible to everyone who sees other income' : 'confidential'}.`);
         }}
       />
 
@@ -171,7 +209,7 @@ export function IncomePage() {
 }
 
 function RecordIncomeDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (r: OtherIncomeRow) => Promise<void> }) {
-  const { ay } = useAuth();
+  const { ay, can } = useAuth();
   const options = useQuery({ queryKey: ['fund-request-options', ay?.id], queryFn: () => api<FundRequestOptions>('/fund-requests/options'), enabled: open });
   const [fundId, setFundId] = useState('');
   const [source, setSource] = useState<IncomeSource>('donation');
@@ -182,6 +220,7 @@ function RecordIncomeDialog({ open, onClose, onDone }: { open: boolean; onClose:
   const [receivedOn, setReceivedOn] = useState(manilaToday());
   const [accountId, setAccountId] = useState('');
   const [files, setFiles] = useState<AttachedFile[]>([]);
+  const [confidential, setConfidential] = useState(false);
 
   const close = () => {
     setFundId('');
@@ -193,9 +232,11 @@ function RecordIncomeDialog({ open, onClose, onDone }: { open: boolean; onClose:
     setReceivedOn(manilaToday());
     setAccountId('');
     setFiles([]);
+    setConfidential(false);
     onClose();
   };
   const funds = options.data?.funds ?? [];
+  const fundIsConfidential = Boolean(funds.find((f) => f.id === fundId)?.isConfidential);
   const ready = Boolean(fundId && payerName.trim() && description.trim() && amount && amount > 0 && receivedOn);
 
   return (
@@ -219,6 +260,7 @@ function RecordIncomeDialog({ open, onClose, onDone }: { open: boolean; onClose:
             receivedAt: receivedOn === manilaToday() ? new Date().toISOString() : `${receivedOn}T12:00:00+08:00`,
             accountId: accountId || null,
             attachmentId: files[0]?.id ?? null,
+            isConfidential: confidential,
           },
         });
         await onDone(r);
@@ -283,6 +325,19 @@ function RecordIncomeDialog({ open, onClose, onDone }: { open: boolean; onClose:
           label="Add a photo or PDF"
         />
       </div>
+      {can('view_confidential') &&
+        (fundIsConfidential ? (
+          <p className="flex items-center gap-1.5 text-xs text-slate-600">
+            <Lock className="size-3.5 shrink-0" aria-hidden /> The fund is confidential, so this income is too.
+          </p>
+        ) : (
+          <Checkbox
+            checked={confidential}
+            onChange={setConfidential}
+            label="Confidential"
+            description="Only the adviser and positions that see confidential income see who gave it and why. Others see “Confidential income”."
+          />
+        ))}
     </ConfirmDialog>
   );
 }

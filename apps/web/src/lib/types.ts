@@ -85,6 +85,7 @@ export interface Designation {
   canCollect: boolean;
   isConfidentialExempt: boolean;
   canViewFunds: boolean;
+  canViewIncome: boolean;
   /** how many members may hold it at once; null = no limit */
   maxMembers: number | null;
   /** fixed at one person (President, Vice President) */
@@ -742,6 +743,8 @@ export interface OtherIncomeRow {
   reference: string | null;
   amount: number;
   receivedAt: string;
+  /** only the adviser and positions that see confidential funds see it */
+  isConfidential: boolean;
   fund: { id: string; name: string; isConfidential: boolean } | null;
   account: { id: string; name: string } | null;
   file: { id: string; name: string; mimeType: string; sizeBytes: number; url: string } | null;

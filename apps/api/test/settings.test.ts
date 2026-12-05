@@ -176,9 +176,12 @@ describe('programs, sections and positions', () => {
     const { staff } = await approvedStaff('collector@test.ph');
     const perms = async () =>
       (await staff.get('/auth/me')).body.academicYears.find((a: { id: string }) => a.id === ayId).membership.permissions;
-    expect(await perms()).toEqual(['collect', 'view_funds']);
+    expect(await perms()).toEqual(['collect', 'view_funds', 'view_income']);
 
     expectStatus(await adviser.patch(`/designations/${collectorId}`, { isConfidentialExempt: true }), 200);
+    expect(await perms()).toEqual(['collect', 'view_confidential', 'view_funds', 'view_income']);
+
+    expectStatus(await adviser.patch(`/designations/${collectorId}`, { canViewIncome: false }), 200);
     expect(await perms()).toEqual(['collect', 'view_confidential', 'view_funds']);
   });
 

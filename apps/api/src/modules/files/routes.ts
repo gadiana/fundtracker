@@ -6,6 +6,7 @@ import { MAX_UPLOAD_BYTES } from '@sft/shared';
 import { config } from '../../config';
 import { prisma } from '../../db';
 import { safeEqual } from '../../lib/crypto';
+import { canSeeConfidential, canSeeIncome } from '../../lib/confidential';
 import { badRequest, forbidden, HttpError, notFound, uuidParam } from '../../lib/http';
 import { storage } from '../../lib/storage';
 import { finishDirectUpload, newUploadKey, receiveFile, saveUpload, sendStoredFile } from '../../lib/uploads';
@@ -37,8 +38,8 @@ async function assertCanView(req: Request, file: StoredFile) {
   const incomeOf = await prisma.otherIncome.findFirst({ where: { fileId: file.id } });
   if (incomeOf) {
     const fund = await prisma.fund.findUnique({ where: { id: incomeOf.fundId } });
-    const seesIncome = perms.includes('manage') || perms.includes('collect') || perms.includes('view_funds');
-    if (seesIncome && (!fund?.isConfidential || perms.includes('view_confidential'))) return;
+    const confidential = fund?.isConfidential || incomeOf.isConfidential;
+    if (canSeeIncome(perms) && (!confidential || canSeeConfidential(perms))) return;
     throw notFound('File not found.');
   }
   if (links.length === 0 && !proofOf && !releaseOf) {

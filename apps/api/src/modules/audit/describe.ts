@@ -47,6 +47,7 @@ const LABELS: Record<string, string> = {
   maxMembers: 'Member limit',
   canCollect: 'Can collect payments',
   canViewFunds: 'Can see funds',
+  canViewIncome: 'Can see other income',
   canFileRequests: 'Can file fund requests',
   isConfidentialExempt: 'Can see confidential funds',
   approvesFundRequests: 'Approves fund requests',
@@ -508,6 +509,7 @@ function describeOne(r: AuditLog, names: Map<string, string>): Described {
     case 'other_income': {
       const no = pick('incomeNo') || 'other income';
       if (r.action === 'void') return say(`voided other income ${no}`, after.reason ? [`Reason: ${show('', after.reason)}`] : []);
+      if (r.action === 'update') return say(after.isConfidential ? `made other income ${no} confidential` : `made other income ${no} visible to everyone who sees other income`);
       return say(`recorded other income ${no}: ${peso(after.amount)} from ${show('', after.payer)} into ${show('', after.fund)}`, [
         `For: ${show('', after.description)}`,
         `Kept in: ${show('', after.account)}`,

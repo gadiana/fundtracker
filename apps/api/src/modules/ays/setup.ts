@@ -268,6 +268,7 @@ export async function runSetup(input: {
               canCollect: d.canCollect,
               isConfidentialExempt: d.isConfidentialExempt,
               canViewFunds: d.canViewFunds,
+              canViewIncome: d.canViewIncome,
               maxMembers: d.maxMembers,
               seatsLocked: d.seatsLocked,
               sortOrder: d.sortOrder,

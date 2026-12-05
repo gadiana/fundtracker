@@ -355,7 +355,8 @@ const FLAGS = [
   { key: 'canFileRequests', label: 'File fund requests', verb: 'file fund requests and liquidation receipts' },
   { key: 'canCollect', label: 'Collect payments', verb: 'record payments, manage students and issue receipts' },
   { key: 'canViewFunds', label: 'See funds', verb: 'open the Funds page and see fund balances' },
-  { key: 'isConfidentialExempt', label: 'See confidential funds', verb: 'see confidential funds, their balances and requests' },
+  { key: 'canViewIncome', label: 'See other income', verb: 'open the Other income page and see donations, sponsorships and sales (with Collect payments, also record them)' },
+  { key: 'isConfidentialExempt', label: 'See confidential funds & income', verb: 'see confidential funds, their balances and requests, and confidential income' },
 ] as const;
 
 /** "Members allowed" as typed: empty = no limit (null), a whole number 1–100, or undefined when invalid. */
@@ -419,12 +420,13 @@ export function PositionsManager() {
   const [ask, dialog] = useConfirm();
   const key = ['designations', ay?.id];
   const list = useQuery({ queryKey: key, queryFn: () => api<{ items: PositionRow[] }>('/designations') });
-  const [draft, setDraft] = useState<{ name: string; canFileRequests: boolean; canCollect: boolean; isConfidentialExempt: boolean; canViewFunds: boolean; maxMembers: number | null }>({
+  const [draft, setDraft] = useState<{ name: string; canFileRequests: boolean; canCollect: boolean; isConfidentialExempt: boolean; canViewFunds: boolean; canViewIncome: boolean; maxMembers: number | null }>({
     name: '',
     canFileRequests: false,
     canCollect: false,
     isConfidentialExempt: false,
     canViewFunds: true,
+    canViewIncome: false,
     maxMembers: null,
   });
   /** "Members allowed" of the new position, as typed */
@@ -603,7 +605,7 @@ export function PositionsManager() {
               confirmLabel: 'Add position',
               run: async () => {
                 await api('/designations', { method: 'POST', body: { ...draft, maxMembers: parseLimit(draftLimit) ?? null } });
-                setDraft({ name: '', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, maxMembers: null });
+                setDraft({ name: '', canFileRequests: false, canCollect: false, isConfidentialExempt: false, canViewFunds: true, canViewIncome: false, maxMembers: null });
                 setDraftLimit('1');
                 await refresh();
               },
