@@ -42,18 +42,31 @@ const labelsFor = (mimes: readonly string[]) =>
     .map((k) => k.label)
     .join(', ');
 
-/** Keeps only a harmless display name; the stored file always gets a random name. */
+/**
+ * Keeps only a harmless display name; the stored file always gets a random name. Letters of any
+ * language stay ("Peñafrancia OR.png"); symbols, quotes and control characters become "_".
+ */
 export function displayName(original: string) {
-  const name = basename(original.replace(/\\/g, '/'))
-    .replace(/[^\w.\- ()]/g, '_')
+  const name = basename(original.normalize('NFC').replace(/\\/g, '/'))
+    .replace(/[^\p{L}\p{M}\p{N}_.\- ()]/gu, '_')
     .trim();
   return (name || 'file').slice(-200);
+}
+
+/** A Content-Disposition value safe for any name: a plain-ASCII fallback plus the UTF-8 name. */
+function dispositionFor(name: string) {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '');
+  const utf8 = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `inline; filename="${ascii}"; filename*=UTF-8''${utf8}`;
 }
 
 /** Reads one multipart file field ("file") into memory, enforcing the size limit. */
 export function receiveFile(req: Request, res: Response, maxBytes: number): Promise<Express.Multer.File> {
   const limit = Math.min(maxBytes, MAX_UPLOAD_BYTES);
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: limit, files: 1, fields: 5 } }).single('file');
+  // browsers send file names as UTF-8; multer would read them as Latin-1 and garble "ñ"
+  // (multer 2 has the option; its type definitions don't list it yet)
+  const options: multer.Options & { defParamCharset: string } = { storage: multer.memoryStorage(), defParamCharset: 'utf8', limits: { fileSize: limit, files: 1, fields: 5 } };
+  const upload = multer(options).single('file');
   return new Promise((resolvePromise, reject) => {
     upload(req, res, (err: unknown) => {
       if (err instanceof multer.MulterError) {
@@ -165,7 +178,7 @@ export async function sendStoredFile(res: Response, file: StoredFile, { publicCa
   res.set({
     'Content-Type': file.mimeType,
     'Content-Length': String(file.sizeBytes),
-    'Content-Disposition': `inline; filename="${file.originalName.replace(/"/g, '')}"`,
+    'Content-Disposition': dispositionFor(file.originalName),
     'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     'Cache-Control': publicCache ? 'public, max-age=300' : 'private, max-age=300',
     'Cross-Origin-Resource-Policy': 'same-origin',

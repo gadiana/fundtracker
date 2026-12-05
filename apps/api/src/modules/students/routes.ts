@@ -13,7 +13,7 @@ import {
 } from '@sft/shared';
 import { prisma } from '../../db';
 import { writeAudit } from '../../lib/audit';
-import { conflict, notFound, uuidParam } from '../../lib/http';
+import { conflict, likeText, notFound, uuidParam } from '../../lib/http';
 import { syncCharges } from '../funds/charges';
 import { requireAuth } from '../../middleware/auth';
 import { ayContext, ctxOf, requireOpenAy, requirePermission } from '../../middleware/ay';
@@ -84,10 +84,11 @@ studentsRouter.get('/', async (req, res) => {
   };
   if (q.q) {
     const key = normalizeNamePart(q.q);
+    const text = likeText(q.q);
     where.OR = [
-      { studentNumber: { contains: q.q.replace(/\s+/g, ''), mode: 'insensitive' } },
-      { firstName: { contains: q.q, mode: 'insensitive' } },
-      { lastName: { contains: q.q, mode: 'insensitive' } },
+      { studentNumber: { contains: likeText(q.q.replace(/\s+/g, '')), mode: 'insensitive' } },
+      { firstName: { contains: text, mode: 'insensitive' } },
+      { lastName: { contains: text, mode: 'insensitive' } },
       ...(key ? [{ nameKey: { contains: key } }] : []),
     ];
   }

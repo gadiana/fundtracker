@@ -23,6 +23,14 @@ export const conflict = (code: string, message: string) => new HttpError(409, co
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Text for a "contains" search. Prisma passes it to SQL LIKE as it is, where % and _ match
+ * anything: escaped, a search for "%" finds names with a % in them, not every row.
+ */
+export function likeText(value: string) {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
 /** Route ids are UUIDs; anything else is a 404 rather than a database error. */
 export function uuidParam(value: unknown): string {
   if (typeof value !== 'string' || !UUID_RE.test(value)) throw notFound();
