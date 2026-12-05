@@ -95,9 +95,10 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative w-full max-w-md rounded-t-2xl bg-surface p-5 shadow-xl sm:rounded-2xl"
+        // never taller than the screen: the title and buttons stay put and the middle scrolls, since the page behind is locked
+        className="relative flex max-h-[92dvh] w-full max-w-md flex-col rounded-t-2xl bg-surface shadow-xl sm:rounded-2xl"
       >
-        <div className="mb-3 flex items-start justify-between gap-4">
+        <div className="flex shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-5">
           <h2 id={titleId} className="text-lg font-semibold text-slate-900">
             {title}
           </h2>
@@ -111,6 +112,7 @@ export function ConfirmDialog({
             <X className="size-5" />
           </button>
         </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-1">
         {description && <div className="mb-4 text-sm text-slate-600">{description}</div>}
         <div className="space-y-4">
           {children}
@@ -126,9 +128,14 @@ export function ConfirmDialog({
               />
             </Field>
           )}
-          {error && <Alert>{error}</Alert>}
+          {error && (
+            <div ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>
+              <Alert>{error}</Alert>
+            </div>
+          )}
         </div>
-        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        </div>
+        <div className="flex shrink-0 flex-col-reverse gap-2 px-5 pb-5 pt-4 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onClose} disabled={busy} data-autofocus>
             Cancel
           </Button>

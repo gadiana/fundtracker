@@ -289,7 +289,7 @@ function RecordIncomeDialog({ open, onClose, onDone }: { open: boolean; onClose:
         </Field>
       </div>
       <Field label={source === 'fundraising' ? 'Sold to' : 'Received from'} htmlFor="income-payer">
-        <Input id="income-payer" value={payerName} maxLength={120} onChange={(e) => setPayerName(e.target.value)} placeholder={SOURCE_HINT[source]} />
+        <Input id="income-payer" value={payerName} maxLength={150} onChange={(e) => setPayerName(e.target.value)} placeholder={SOURCE_HINT[source]} />
       </Field>
       <Field label="What it is for" htmlFor="income-description">
         <Input

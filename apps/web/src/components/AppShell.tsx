@@ -38,7 +38,7 @@ import { useRequestCounts } from '../pages/requests/RequestsPage';
 import { Avatar } from './Avatar';
 import { NotificationBell, useLiveNotifications } from './notifications';
 import { PageHeader, Select, Spinner, cx } from './ui';
-import { lockScroll } from '../lib/scrollLock';
+import { lockScroll, releaseStaleScrollLocks } from '../lib/scrollLock';
 
 // rarely needed, so loaded only when shown
 const CopyWizard = lazy(async () => ({ default: (await import('./CopyWizard')).CopyWizard }));
@@ -237,7 +237,20 @@ export function AppShell() {
 
   const live = useLiveNotifications();
 
-  useEffect(() => setDrawerOpen(false), [location.pathname]);
+  useEffect(() => {
+    setDrawerOpen(false);
+    // once the new page is drawn, make sure nothing left over keeps it from scrolling
+    const frame = requestAnimationFrame(releaseStaleScrollLocks);
+    return () => cancelAnimationFrame(frame);
+  }, [location.pathname]);
+
+  // the phone menu is hidden on wider screens: close it when the window grows, or its scroll lock stays
+  useEffect(() => {
+    const wide = window.matchMedia('(min-width: 768px)');
+    const onChange = () => wide.matches && setDrawerOpen(false);
+    wide.addEventListener('change', onChange);
+    return () => wide.removeEventListener('change', onChange);
+  }, []);
 
   // while the phone menu is open: the page behind doesn't scroll, and Escape closes it
   useEffect(() => {

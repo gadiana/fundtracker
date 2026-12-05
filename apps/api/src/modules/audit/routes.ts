@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { formatPersonName } from '@sft/shared';
 import { prisma } from '../../db';
+import { likeText } from '../../lib/http';
 import { describeDevice, OFFLINE_AFTER_MS, visitEnd } from '../../lib/presence';
 import { requireAuth } from '../../middleware/auth';
 import { ayContext, ctxOf, requireAdviser } from '../../middleware/ay';
@@ -34,7 +35,7 @@ auditRouter.get('/', async (req, res) => {
     academicYearId: ay.id,
     ...(query.action ? { action: query.action } : {}),
     ...(query.entityType ? { entityType: query.entityType } : {}),
-    ...(query.q ? { actorName: { contains: query.q, mode: 'insensitive' } } : {}),
+    ...(query.q ? { actorName: { contains: likeText(query.q), mode: 'insensitive' } } : {}),
     ...(query.from || query.to ? { createdAt: { gte: query.from, lte: query.to } } : {}),
   };
   const [total, rows] = await Promise.all([
