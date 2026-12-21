@@ -550,6 +550,28 @@ describe('the to-approve count', () => {
     expect(await counts(adviser)).toBe(2); // the receipt is waiting now
   });
 
+  it('counts everything waiting under exactly one page, and that page lists it (the dashboard links to each)', async () => {
+    const sameAsLists = async (c: Client) => {
+      const n = expectStatus(await c.get('/fund-requests/counts'), 200).body;
+      const listed = async (stage: string) => expectStatus(await c.get(`/fund-requests?scope=inbox&stage=${stage}`), 200).body.items.length;
+      expect({ requests: await listed('request'), liquidations: await listed('liquidation'), reimbursements: await listed('reimbursement') }).toEqual({
+        requests: n.requests,
+        liquidations: n.liquidations,
+        reimbursements: n.reimbursements,
+      });
+      expect(n.requests + n.liquidations + n.reimbursements).toBe(n.toApprove);
+      return n;
+    };
+    const a = expectStatus(await fileRequest(president, 1_000), 201).body;
+    expect(await sameAsLists(adviser)).toMatchObject({ toApprove: 1, requests: 1 });
+    // approved: the only thing waiting is the cash to release, which is on Liquidations, not Fund requests
+    expectStatus(await adviser.post(`/fund-requests/${a.id}/approve`), 200);
+    expect(await sameAsLists(adviser)).toMatchObject({ toApprove: 1, requests: 0, liquidations: 1 });
+    await release(a.id);
+    expectStatus(await president.post(`/fund-requests/${a.id}/liquidations`, oneReceipt(900, [await upload(president)])), 201);
+    expect(await sameAsLists(adviser)).toMatchObject({ toApprove: 1, requests: 0, liquidations: 1 });
+  });
+
   it('splits what waits between Fund requests and Liquidations, and lists each stage on its own page', async () => {
     const a = expectStatus(await fileRequest(president, 1_000), 201).body;
     const b = expectStatus(await fileRequest(president, 2_000), 201).body;

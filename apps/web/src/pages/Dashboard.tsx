@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, CheckCircle2, FileText, Lock, MailWarning, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, FileText, HandCoins, Lock, MailWarning, ReceiptText, UserPlus, Users } from 'lucide-react';
 import { Alert, Badge, Card, PageHeader, Select, Spinner, cx } from '../components/ui';
 import { api, describeError } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -83,7 +83,8 @@ export function DashboardPage() {
     queryFn: () => api<DashboardData>(`/dashboard?range=${range}`),
     placeholderData: keepPreviousData,
   });
-  const toApprove = useRequestCounts().data?.toApprove ?? 0;
+  // each kind of waiting work links to the page that lists it
+  const waiting = useRequestCounts().data;
   const d = dash.data;
   const pct = d && d.clearance.total ? Math.round((d.clearance.cleared / d.clearance.total) * 100) : 0;
   const collectedPct = d && d.totals.due ? Math.round((d.totals.collected / d.totals.due) * 100) : 0;
@@ -162,7 +163,11 @@ export function DashboardPage() {
             <div className="space-y-4">
               <Card className="p-2">
                 <h2 className="px-3 pb-1 pt-2 font-semibold">Waiting for you</h2>
-                <PendingLink to="/requests?tab=inbox" icon={FileText} label="Requests and receipts to approve" count={toApprove} />
+                <PendingLink to="/requests?tab=inbox" icon={FileText} label="Fund requests to approve" count={waiting?.requests ?? 0} />
+                {!!waiting?.liquidations && (
+                  <PendingLink to="/liquidations?tab=inbox" icon={ReceiptText} label="Liquidations to review (cash to release, receipts, change)" count={waiting.liquidations} />
+                )}
+                {!!waiting?.reimbursements && <PendingLink to="/reimbursements?tab=inbox" icon={HandCoins} label="Reimbursements to pay" count={waiting.reimbursements} />}
                 {d.pending.pendingStudents !== null && <PendingLink to="/students?tab=pending" icon={UserPlus} label="Self-enrollments to approve" count={d.pending.pendingStudents} />}
                 {d.pending.needsConfirmation !== null && (
                   <PendingLink to="/students?tab=confirm" icon={AlertTriangle} label="Students to confirm (course/year/section)" count={d.pending.needsConfirmation} />
