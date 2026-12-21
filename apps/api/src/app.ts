@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { config, isProd } from './config';
 import { safeEqual } from './lib/crypto';
 import { apiNotFound, errorHandler } from './lib/http';
+import { runScheduledBackup } from './lib/backup';
 import { retryDueEmails } from './lib/mailer';
 import { csrfProtection, issueCsrfToken } from './middleware/csrf';
 import { apiLimiter } from './middleware/rate-limit';
@@ -22,6 +23,7 @@ import { notificationsRouter } from './modules/notifications/routes';
 import { dashboardRouter } from './modules/reports/dashboard';
 import { historyRouter, reportsRouter } from './modules/reports/routes';
 import { usersRouter } from './modules/profile/avatar';
+import { backupsRouter } from './modules/backups/routes';
 import { profileRouter } from './modules/profile/routes';
 import { paymentsRouter } from './modules/payments/routes';
 import { publicRouter } from './modules/public/routes';
@@ -83,6 +85,14 @@ export function createApp() {
     }
     res.json(await retryDueEmails());
   });
+  // Vercel's daily scheduled call: the automatic backup (the server's timer does this elsewhere)
+  app.get('/api/cron/backup', async (req, res) => {
+    if (!config.CRON_SECRET || !safeEqual(req.get('authorization') ?? '', `Bearer ${config.CRON_SECRET}`)) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found.' } });
+      return;
+    }
+    res.json(await runScheduledBackup());
+  });
   app.get('/api/auth/csrf', issueCsrfToken);
   app.use('/api', csrfProtection);
 
@@ -92,6 +102,7 @@ export function createApp() {
   app.use('/api/auth', authRouter);
   app.use('/api/me', profileRouter);
   app.use('/api/users', usersRouter);
+  app.use('/api/backups', backupsRouter);
   app.use('/api/ays', aysRouter);
   app.use('/api/members', membersRouter);
   app.use('/api/designations', designationsRouter);

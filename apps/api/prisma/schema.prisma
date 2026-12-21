@@ -1294,3 +1294,32 @@ model AyCopyRun {
 
   @@map("ay_copy_runs")
 }
+
+enum BackupKind {
+  automatic
+  manual
+  before_restore
+
+  @@map("backup_kind")
+}
+
+/// A copy of every record of the system, kept in file storage. Not linked to any other table
+/// on purpose: a restore replaces every other table, and this list must survive it.
+model SystemBackup {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind          BackupKind
+  storageDriver String     @map("storage_driver") @db.VarChar(20)
+  storageKey    String     @unique @map("storage_key")
+  sizeBytes     Int        @map("size_bytes")
+  sha256        String     @db.Char(64)
+  tableCount    Int        @map("table_count")
+  rowCount      Int        @map("row_count")
+  migration     String     @db.VarChar(255)
+  note          String?    @db.VarChar(200)
+  createdById   String?    @map("created_by") @db.Uuid
+  createdByName String     @map("created_by_name")
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@map("system_backups")
+}

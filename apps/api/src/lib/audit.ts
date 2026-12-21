@@ -44,7 +44,9 @@ export type AuditAction =
   | 'logout'
   | 'verify_email'
   | 'password_reset'
-  | 'password_change';
+  | 'password_change'
+  | 'download'
+  | 'restore';
 
 interface AuditEntry {
   ayId?: string | null;

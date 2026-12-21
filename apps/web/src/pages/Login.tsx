@@ -10,6 +10,7 @@ import type { Me } from '../lib/types';
 const REASONS: Record<string, string> = {
   timeout: 'You were logged out after a period of inactivity.',
   ended: 'Your session ended. Please log in again.',
+  restored: 'The system was restored from a backup, so everyone was signed out. Sign in with the password you had when that backup was made.',
 };
 
 export function LoginPage() {

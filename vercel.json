@@ -32,5 +32,8 @@
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     }
   ],
-  "crons": [{ "path": "/api/cron/mail", "schedule": "0 0 * * *" }]
+  "crons": [
+    { "path": "/api/cron/mail", "schedule": "0 0 * * *" },
+    { "path": "/api/cron/backup", "schedule": "0 18 * * *" }
+  ]
 }

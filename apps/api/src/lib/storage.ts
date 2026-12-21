@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
@@ -10,7 +10,8 @@ import { config } from '../config';
 /**
  * Where uploaded files live. Only this interface is used by the app, so the
  * storage can be swapped without touching the rest.
- * Files are write-once: a key is never overwritten, and only a rejected upload is ever deleted.
+ * Files are write-once: a key is never overwritten. Only a rejected upload, or a backup that is
+ * deleted or has aged out, is ever removed.
  */
 export interface FileStorage {
   readonly driver: string;
@@ -57,6 +58,12 @@ export class LocalDiskStorage implements FileStorage {
     // fail before any header is sent if the file is missing
     await stat(path);
     return createReadStream(path);
+  }
+
+  async discard(key: string) {
+    await unlink(this.pathFor(key)).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err;
+    });
   }
 }
 

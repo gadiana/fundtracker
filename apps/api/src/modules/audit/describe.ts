@@ -543,6 +543,25 @@ function describeOne(r: AuditLog, names: Map<string, string>): Described {
           return say(`changed the liquidation of ${no}`);
       }
     }
+    case 'backup': {
+      const of = pick('backup');
+      switch (r.action) {
+        case 'create':
+          return say('made a backup of the system', after.note ? [`Note: ${show('', after.note)}`] : []);
+        case 'download':
+          return say(`downloaded the backup of ${of}`);
+        case 'delete':
+          return say(`deleted the backup of ${of}`);
+        case 'restore':
+          return say(`restored the system from the backup of ${of}`, [
+            `Made by: ${show('', after.madeBy)}`,
+            `Records put back: ${Number(after.records ?? 0).toLocaleString('en-PH')}`,
+            'Everyone was signed out, and changes made after the backup were replaced.',
+          ]);
+        default:
+          return say('changed a backup');
+      }
+    }
     default:
       return say(`${VERBS[r.action as keyof typeof VERBS] ?? 'changed'} ${words(r.entityType).toLowerCase()}`, changes(before, after));
   }

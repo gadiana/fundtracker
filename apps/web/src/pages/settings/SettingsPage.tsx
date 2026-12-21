@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   BadgeCheck,
   CheckCheck,
+  DatabaseBackup,
   FileCheck,
   Globe,
   GraduationCap,
@@ -20,6 +21,7 @@ import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime } from '../../lib/format';
 import type { Settings } from '../../lib/types';
+import { BackupSection } from './backups';
 import { ReadOnlyContext } from './form';
 import { EmailNotificationsSection } from './notifications';
 import { ReportsSection } from './reportFormats';
@@ -51,6 +53,7 @@ const SECTIONS = [
   { id: 'files', label: 'Files', icon: Paperclip, Component: FilesSection },
   { id: 'locale', label: 'Locale', icon: Globe, Component: LocaleSection },
   { id: 'privacy', label: 'Data privacy', icon: ShieldCheck, Component: PrivacySection },
+  { id: 'backups', label: 'Backup & recovery', icon: DatabaseBackup, Component: BackupSection },
 ] as const;
 
 export function SettingsPage() {

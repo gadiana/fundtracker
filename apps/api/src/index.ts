@@ -1,6 +1,7 @@
 import { createApp } from './app';
 import { config, productionWarnings } from './config';
 import { prisma } from './db';
+import { startBackupWorker } from './lib/backup';
 import { applyBranding } from './lib/branding';
 import { startMailWorker } from './lib/mailer';
 
@@ -12,6 +13,8 @@ const server = createApp().listen(config.API_PORT, () => {
 applyBranding().catch((err) => console.error('[branding] could not apply src/branding.ts:', err instanceof Error ? err.message : err));
 // failed emails are retried from the outbox
 startMailWorker();
+// the daily automatic backup
+startBackupWorker();
 
 async function shutdown() {
   server.close();
