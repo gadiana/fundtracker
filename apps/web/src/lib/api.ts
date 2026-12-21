@@ -104,6 +104,11 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
 export async function uploadFile<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append('file', file);
+  return sendForm<T>(path, form);
+}
+
+/** Sends a form with a file and other fields (multipart). */
+export async function sendForm<T>(path: string, form: FormData): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() };
   if (selectedAyId) headers['X-AY-Id'] = selectedAyId;
   const res = await fetch(`/api${path}`, { method: 'POST', headers, body: form, credentials: 'same-origin' });
