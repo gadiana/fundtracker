@@ -62,10 +62,16 @@ export function SignupPage() {
             We sent a verification link to <span className="font-medium text-slate-900">{result.email}</span>. Open it to verify your
             email.
           </p>
-          <Alert tone="info" title="Waiting for adviser approval">
-            The advisers have been notified. Once one of them approves you and assigns your position, you'll get an email and can start
-            using the system.
-          </Alert>
+          {result.status === 'pending' ? (
+            <Alert tone="info" title="Waiting for adviser approval">
+              The advisers have been notified. Once one of them approves you and assigns your position, you'll get an email and can start
+              using the system.
+            </Alert>
+          ) : (
+            <Alert tone="success" title={result.role === 'adviser' ? `You're the adviser of AY ${result.academicYear}` : 'Your account is ready'}>
+              Once your email is verified, log in to {result.role === 'adviser' ? 'set up the academic year' : 'start using the system'}.
+            </Alert>
+          )}
           <Link to="/login" className="block text-center font-medium text-brand-700 hover:underline">
             Back to log in
           </Link>
